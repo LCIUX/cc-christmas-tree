@@ -59,6 +59,32 @@ def test_env_文件的解析规则就那三条(tmp_path):
     assert envfile.parse(f) == {"F": '"没闭合', "G": "两边都有"}
 
 
+def test_alembic_ini_只准写_ascii():
+    """Alembic 读 ini 用的是 `configparser.read(..., encoding="locale")`
+    （`alembic/util/compat.py:read_config_parser`），而 zh-CN 的 Windows 上 locale 就是 **GBK**。
+    这个文件里写过中文注释，于是在用户机器上报的是：
+
+        UnicodeDecodeError: 'gbk' codec can't decode byte 0xaf in position 24
+
+    发生在**解析 ini 这一步**，跟数据库、跟迁移内容都没关系，但它把 AUTO_MIGRATE 整个打死在启动里，
+    看起来像"数据库连不上"。所以 ini（和 mako 模板）只准 ASCII，中文说明放 README。
+    """
+    from pathlib import Path
+    backend_dir = Path(__file__).resolve().parents[1]
+    for rel in ("alembic.ini", "alembic/script.py.mako"):
+        p = backend_dir / rel
+        raw = p.read_bytes()
+        assert max(raw) < 128, (
+            f"{rel} 里有非 ASCII 字节（第 {next(i for i, b in enumerate(raw) if b > 127) + 1} 个）")
+        if p.suffix != ".ini":
+            continue          # mako 只查字节；拿 ConfigParser 读模板会被它自己的 %{} 气到
+        import configparser
+
+        cp = configparser.ConfigParser()
+        assert cp.read(str(p), encoding="gbk"), f"{rel} 用 gbk 读不回来"
+        assert cp.sections(), f"{rel} 读出来是空的"
+
+
 def test_命令行敲的_alembic_也能跑(tmp_path, pg_dsn):
     """dev/README 让人直接敲 `python -m alembic -c backend\\alembic.ini …`，
     那就要 alembic.ini 的 `script_location = %(here)s/alembic`、env.py 自己补 sys.path
