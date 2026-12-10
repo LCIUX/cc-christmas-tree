@@ -61,6 +61,13 @@ python -m pytest backend/tests -q         # 需要真 PostgreSQL，见 backend/r
 甚至误提交的 `.env` 都会变成公网上可直接下载的文件。这是这个仓库唯一一条会
 自己造成泄漏的配置，所以留在这里而不是留在一个已删除的文件里。
 
+## 本地跑起来（前后端一起）
+
+双击 `dev\start.bat`，第一次会建 venv 并装依赖（含一个内嵌的 PostgreSQL 16，不用装数据库、不用 docker），
+然后浏览器自动打开 **<http://127.0.0.1:8765/>**——这个地址同时发静态页并把 `/api` 转到后端，
+等价于上线后 nginx 的角色，所以本地没有只在开发环境才生效的 CORS 特例。
+网址、端口、手机怎么连、审核后怎么用命令行、常见报错，都在 [`dev/README.md`](dev/README.md)。
+
 ## 推送到 GitHub
 
 远端已经指好：`origin` = `https://github.com/LCIUX/cc-christmas-tree`，
