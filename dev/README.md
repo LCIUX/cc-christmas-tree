@@ -133,6 +133,10 @@ Windows 的事件循环来不及读，消息就丢了）。现在 `main.py` 不�
 
 **`Address already in use`** → 见上面"端口还被占"，或直接换端口。
 
+**`UnicodeDecodeError: 'gbk' codec can't decode byte …`（栈里是 configparser / alembic）**
+→ 不是编码设置问题，是 `backend\alembic.ini` 里被写进了中文：Alembic 用**系统 locale**（中文 Windows
+= GBK）读这个 ini。这份文件只准 ASCII，中文说明放 `backend/README.md`；测试里已经用 gbk 真读一遍钉住。
+
 **上传 `.heic` 报 415** → iPhone 直传要多装一个解码器：`.venv\Scripts\pip install pillow-heif`，重启后端。
 
 **手机打开页面但传不上** → 多半是防火墙只放了"专用网络"而当前是"公用网络"，或者路由器开了

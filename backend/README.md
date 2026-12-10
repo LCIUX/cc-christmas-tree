@@ -58,7 +58,7 @@ python -m backend.cli serve --port 8080   # 开发用；生产见第 5 节
 
 ```bash
 pip install -r backend/requirements-dev.txt
-python -m pytest backend/tests -q          # 90 条；没装 pgserver 就设 TEST_DATABASE_URL
+python -m pytest backend/tests -q          # 91 条；没装 pgserver 就设 TEST_DATABASE_URL
 ```
 
 ## 3. 接口
@@ -211,6 +211,13 @@ Python 的 `fileConfig` 默认 `disable_existing_loggers=True`，而 `AUTO_MIGRA
 顺手两个实测事实：`prefer` 的"退回明文"只覆盖**服务器答 `N`** 那一种（握手已开始再失败不会重试，
 所以"只有 `disable` 连得上"是一种真形状）；`dbcheck` 的明文启动包探测只会读到 `R`，
 因为 PG 是**先认证、后报库不存在**，不走完 scram 拿不到那句 FATAL。
+
+**`alembic.ini` 只准写 ASCII。** Alembic 读它是 `configparser.read(..., encoding="locale")`，
+而 zh-CN 的 Windows 上 locale 就是 GBK：文件里放 UTF-8 中文注释，报出来的是
+`UnicodeDecodeError: 'gbk' codec can't decode byte 0xaf`，发生在**解析 ini 那一步**，
+和数据库、和迁移内容都没关系，却把 `AUTO_MIGRATE` 整个打死在启动里（用户机器上真发生过）。
+`.py` 与 `.mako` 不受影响（Python 源码永远按 UTF-8 读），所以只有 ini 这一份要克制，
+中文说明写在这儿和 `dev/README.md`。`tests/test_cli.py` 会用 gbk 把这份 ini 真读一遍钉住它。
 
 ## 5. 上线（nginx 发静态 + 反代 /api）
 
