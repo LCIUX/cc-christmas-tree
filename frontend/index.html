@@ -251,36 +251,39 @@ html.touch #dock .dsep{display:block}
   color:#fff;font-size:16px;line-height:1;cursor:pointer;display:grid;place-items:center
 }
 .uback:active{background:rgba(255,255,255,.2)}
-#u-shot{display:none;margin:0 6px 8px;border-radius:12px;overflow:hidden;
+#u-shot{display:none;margin:0 0 8px;border-radius:12px;overflow:hidden;
   box-shadow:0 0 0 1px rgba(255,255,255,.18)}
 #u-shot.on{display:block}
 #u-shot img{display:block;width:100%;max-height:132px;object-fit:cover}
-.uinp{
-  display:block;width:100%;margin:0 0 8px;padding:9px 11px;border:0;border-radius:13px;
-  background:rgba(0,0,0,.34);color:#fff;font:inherit;font-size:14px;   /* 弹窗玻璃把背后的星树折进来，写进去的字会压在亮斑上读不清，所以这层底比别处重一点 */
-  box-shadow:inset 0 0 0 1px rgba(255,255,255,.16);
-  user-select:text;-webkit-user-select:text;touch-action:auto;outline:none
+.ubox{position:relative;margin:0 2px 10px;padding:10px 12px 26px;border-radius:16px;min-height:132px}
+/* 写字的地方透明地躺在玻璃上——边框、圆角、内发光全是 .glass/.grim 的，
+   所以这里一个 border 都不写，也就没有"聚焦变黄边"这回事。 */
+#u-body{
+  display:block;width:100%;min-height:106px;border:0;outline:none;background:transparent;
+  color:#fff;font:inherit;font-size:14px;line-height:1.55;resize:none;overscroll-behavior:contain;
+  user-select:text;-webkit-user-select:text;touch-action:auto;padding:0;margin:0
 }
-.uinp:focus{box-shadow:inset 0 0 0 1px rgba(233,196,106,.72)}
-.uinp::placeholder{color:rgba(244,241,232,.42)}
-textarea.uinp{min-height:126px;resize:none;line-height:1.5;overscroll-behavior:contain}
+#u-body::placeholder{color:rgba(244,241,232,.34)}
+/* 提示就住在框里（底部那一格），不再另起一行占地方 */
+#u-note{position:absolute;left:14px;right:14px;bottom:7px;margin:0;
+  font-size:12px;line-height:1.4;color:rgba(244,241,232,.8);
+  text-shadow:0 1px 2px rgba(0,0,0,.8);pointer-events:none}
+#u-note.tone-bad{color:#ffc0b0}
+#u-note.tone-ok{color:var(--gold)}
 .ufoot{display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:2px 6px 2px}
 /* 送出键：外观全部交给 .glass（磨砂兜底档 + .glive 的 svg 档），这里只定形状与字。
    以前是金色渐变——那是第四种材质，用户要求"和现有按钮一样"，所以底色/阴影/高光一行都不留。 */
 .usend{
   position:relative;border:0;border-radius:999px;padding:9px 20px;cursor:pointer;
+  min-width:78px;min-height:38px;      /* 进度回显（4% / 97% / 已送出）会在里面变字，宽度得钉住 */
+  display:inline-flex;align-items:center;justify-content:center;
   color:#fff;font:inherit;font-size:14px;font-weight:700;letter-spacing:.02em
 }
 .usend b{position:relative;z-index:2;text-shadow:0 1px 2px rgba(0,0,0,.85),0 0 9px rgba(6,8,15,.92)}
 .usend:active{transform:translateY(1px)}
 .usend[disabled]{opacity:.5;cursor:default;transform:none}
-#u-bar{display:block;height:3px;margin:8px 6px 0;border-radius:2px;
-  background:rgba(255,255,255,.12);overflow:hidden}
-#u-bar i{display:block;height:100%;width:0;border-radius:2px;
-  background:linear-gradient(90deg,var(--gold),#fff);transition:width .16s linear}
-#ustat{min-height:17px;margin:8px 7px 2px;font-size:12px;line-height:1.35;color:rgba(244,241,232,.72)}
-#ustat.tone-bad{color:#ffc0b0}
-#ustat.tone-ok{color:var(--gold)}
+/* 玻璃框的高度由内容撑开：图片档里 #u-shot 出现，文字档里是 textarea，
+   两种都不需要额外的下划线/状态行。 */
 /* [v2.10] 液态玻璃按钮（原生移植 React Bits GlassSurface 的 svg 路径）：
    backdrop-filter 挂 SVG 位移滤镜，边缘把背后的星云/雪花折进来、中心保持平静；
    sheen/rim 两层补斜向高光和亮边。位移图由下方 glassButtons() 按实际尺寸现生成。
@@ -567,8 +570,29 @@ html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-
       <button class="uback" id="u-back" type="button" aria-label="返回">&#8249;</button>
       <b id="u-title">写一段心里话</b>
     </div>
-    <div id="u-shot"><img id="u-shot-img" alt=""></div>
-    <textarea class="uinp" id="u-body" rows="5" maxlength="300" aria-label="心里话"></textarea>
+    <!-- [2026-12-10] 写入区本身改成一块玻璃（.glass + gf-ubox 位移滤镜 + 高光/亮边），
+         于是"聚焦描边"这种东西没有存在必要了：亮边一直在那儿，不需要再变颜色。
+         按钮下面那条进度线和状态行整块删除——提示改到框内那条 #u-note，进度回显在按钮上。 -->
+    <div class="ubox glass" data-gf="gf-ubox">
+      <svg class="gfx" aria-hidden="true"><defs>
+    <filter id="gf-ubox" color-interpolation-filters="sRGB" x="0%" y="0%" width="100%" height="100%">
+      <feImage x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="map"/>
+      <feDisplacementMap in="SourceGraphic" in2="map" scale="-180" xChannelSelector="R" yChannelSelector="G" result="dispR"/>
+      <feColorMatrix in="dispR" type="matrix" values="1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0" result="red"/>
+      <feDisplacementMap in="SourceGraphic" in2="map" scale="-170" xChannelSelector="R" yChannelSelector="G" result="dispG"/>
+      <feColorMatrix in="dispG" type="matrix" values="0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 1 0" result="green"/>
+      <feDisplacementMap in="SourceGraphic" in2="map" scale="-160" xChannelSelector="R" yChannelSelector="G" result="dispB"/>
+      <feColorMatrix in="dispB" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 1 0" result="blue"/>
+      <feBlend in="red" in2="green" mode="screen" result="rg"/>
+      <feBlend in="rg" in2="blue" mode="screen" result="tinted"/>
+      <feGaussianBlur in="tinted" stdDeviation="0.5"/>
+    </filter>
+  </defs></svg>
+      <span class="gsheen"></span><span class="grim"></span>
+      <textarea id="u-body" rows="5" maxlength="300" aria-label="心里话"></textarea>
+      <div id="u-shot"><img id="u-shot-img" alt=""></div>
+      <p id="u-note" role="status" aria-live="polite"></p>
+    </div>
     <div class="ufoot">
       <!-- [2026-12-10] 送出键改成和左边三个按钮、上传珠、弹窗同一块玻璃：
            挂 .glass[data-gf] + 自己一份 gf-send 位移滤镜 + .gsheen/.grim，材质一行没新写。
@@ -592,8 +616,6 @@ html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-
         <b id="u-send-t">送出</b>
       </button>
     </div>
-    <span id="u-bar" aria-hidden="true"><i></i></span>
-    <p id="ustat" role="status" aria-live="polite"></p>
   </div>
   <input id="ufile" type="file" accept="image/*" hidden>
 </div>
@@ -2164,17 +2186,21 @@ requestAnimationFrame(loop);
   const $ = (id) => document.getElementById(id);
   const menu = $('umenu'), form = $('uform'), title = $('u-title');
   const bodyEl = $('u-body'), shot = $('u-shot'), shotImg = $('u-shot-img');
-  const stat = $('ustat'), bar = $('u-bar').firstElementChild;
+  const note = $('u-note');
   const fileEl = $('ufile'), send = $('u-send'), sendTxt = $('u-send-t'), back = $('u-back');
   const API = (Q.get('api') || X.apiBase || '/api').replace(/\/+$/, '');
 
   let kind = null, picked = null, busy = false, limits = null, shotUrl = '';
 
-  const say = (msg, tone) => { stat.textContent = msg || ''; stat.className = tone || ''; };
+  /* 只有一处可以说话：写入框里那一格 #u-note。它带 role=status，读屏也会念。
+     空着的时候不占位（absolute 在框内底部），所以按钮下面再没有第二条区域。 */
+  const say = (msg, tone) => { note.textContent = msg || ''; note.className = tone || ''; };
   const bad = (msg) => { say(msg, 'tone-bad'); };
   const mb = (n) => Math.max(1, Math.round(n / 1048576));
-  const clearBar = () => { bar.style.width = '0'; };
-  const showBar = (p) => { bar.style.width = Math.max(2, Math.min(100, p)) + '%'; };
+  /* 进度没有单独的条了——回显在按钮自己身上：42% / 97% / 正在传… / 已送出。
+     按钮宽度用 min-width 钉住（见 CSS），所以数字变化不会把弹窗拽得一跳一跳。 */
+  let label = '送出';
+  const prog = (txt) => { if (txt != null) label = txt; sendTxt.textContent = label; };
 
   /* ---- 开合 ---- */
   const isOpen = () => panel.classList.contains('open');
@@ -2185,13 +2211,13 @@ requestAnimationFrame(loop);
     if (window.glassSync) window.glassSync(panel);   // 动画开始前按当前尺寸把位移图坐实
     readLimits();
   }
-  /* 传输中不关（除非 force）：关了以后进度条和"到底送出去没有"就都看不见了，
+  /* 传输中不关（除非 force）：关了以后"到底送出去没有"就看不见了，
      那比弹窗多挡一会儿视野糟糕得多。 */
   function close(force){
     if (busy && !force){ say('正在传，稍等一下下……'); return; }
     panel.classList.remove('open'); upl.classList.remove('open');
     upl.setAttribute('aria-expanded', 'false');
-    showMenu(); clearBar(); say('');
+    showMenu(); say('');
     /* 只收起、不清字段：误点外面不该把人写了一半的祝福抹掉。清空只在送成功之后（wipe）。 */
   }
   function wipe(){
@@ -2206,7 +2232,8 @@ requestAnimationFrame(loop);
     menu.style.display = 'none'; form.classList.add('on');
     title.textContent = k === 'image' ? '分享一张照片' : '写一段心里话';
     bodyEl.style.display = k === 'image' ? 'none' : '';
-    clearBar(); say('');
+    prog('送出'); say('');
+    if (window.glassSync) window.glassSync(document.querySelector('.ubox'));   // 换档高度变了，位移图重算一次
   }
 
   upl.addEventListener('click', (e) => { e.stopPropagation(); isOpen() ? close() : open(); });
@@ -2267,7 +2294,7 @@ requestAnimationFrame(loop);
       x.timeout = 90000;                 // 90 秒没回话就算失败：不能让人对着进度条干等
       if (json) x.setRequestHeader('Content-Type', 'application/json');
       x.upload.addEventListener('progress', (e) => {
-        if (e.lengthComputable) showBar(e.loaded / e.total * 97);   // 97：等服务端回话才算满格
+        if (e.lengthComputable) prog(Math.round(e.loaded / e.total * 97) + '%');   // 97：等服务端回话才算满格
       });
       x.addEventListener('load', () => {
         let j = null; try { j = JSON.parse(x.responseText); } catch(_){}
@@ -2291,25 +2318,25 @@ requestAnimationFrame(loop);
     if (busy) return;
     let path, data, json = false;
     if (kind === 'image'){
-      if (!picked) return bad('先选一张图');
+      if (!picked) { bad('先选一张图'); return; }
       const fd = new FormData();
       fd.append('image', picked, picked.name || 'photo.jpg');
       path = '/uploads'; data = fd;
     } else {
       const t = (bodyEl.value || '').trim();
-      if (!t) return bad('哪怕只写一句「圣诞快乐」呢');
+      if (!t){ bad('哪怕只写一句「圣诞快乐」呢'); bodyEl.focus(); return; }   // 提示落在框里
       path = '/texts'; json = true; data = JSON.stringify({ text:t });
     }
-    busy = true; send.disabled = true; showBar(4); say('正在传……');
+    busy = true; send.disabled = true; prog('4%'); say('正在传……');
     try {
       const j = await sendReq(path, data, json);
-      showBar(100);
+      prog('97%');
       const d = j && j.data;
       say((d && d.message) || '收到啦', 'tone-ok');
-      sendTxt.textContent = '已送出';
-      setTimeout(() => { close(); wipe(); sendTxt.textContent = '送出'; }, 1200);
+      prog('已送出');
+      setTimeout(() => { close(); wipe(); prog('送出'); }, 1200);
     } catch(err){
-      clearBar(); bad(err && err.message ? err.message : '传失败了');
+      bad(err && err.message ? err.message : '传失败了'); prog('送出');
     } finally {
       busy = false; send.disabled = false;
     }
