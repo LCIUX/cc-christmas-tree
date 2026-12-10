@@ -369,6 +369,13 @@ html.touch #dock .dsep{display:block}
     0 8px 24px rgba(17,17,26,.05) inset,
     0 16px 56px rgba(17,17,26,.05) inset
 }
+/* 手机档的内层玻璃（.ubox / .usend）：不挂 backdrop-filter 时的替身外观。
+   半透明渐变 + 原有的高光/亮边/内发光，仍然读作一块玻璃，只是不再各自折射磨砂。
+   为什么要有这一档：见 glassButtons() 里 DEEP 那段注释——嵌套的 backdrop root 在手机上
+   是"每多一层就多物化一次背景"，而它俩正好套在面板里面。 */
+.glass.gflat{
+  background:linear-gradient(160deg,rgba(255,255,255,.13),rgba(255,255,255,.05) 46%,rgba(8,14,22,.24))
+}
 /* CSS 旋转兜底：整个 body 顺时针转 90°，宽高由 JS 按 visualViewport 实时写
    （iOS 的 vh 含工具栏，按它量会拉伸画布）。输入坐标在 toLocal 里反算。 */
 html.rotl body{transform-origin:0 0;transform:rotate(90deg) translateY(-100%)}
@@ -679,6 +686,9 @@ html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-
 const X = window.XMAS || {};
 const Q = new URLSearchParams(location.search);   // 调试参数：?mode=&morph=&split=&gldebug=&noptr=
 const reduce = matchMedia('(prefers-reduced-motion:reduce)').matches && X.enable?.reducedMotion !== 'force';
+/* 触屏判定（手机/平板）。GL 侧 906 行为了定档又量了一次，这里这份是给"弹窗静帧"和
+   内层玻璃降级用的。matchMedia 很便宜，多问一次不值钱。 */
+const COARSE = matchMedia('(pointer:coarse)').matches;
 
 /* 2D 拼字的三档（GRADE/GD）随兜底一起删了：散字现在只由 GL 运行时采样，
    粗细/密度看 content.js 的 morph.step / morph.charPx / letterFit() 里的 budget。 */
@@ -957,6 +967,24 @@ function glTick(now, dt){
   GL.frame(dt * 1000);
 }
 
+/* ---------- 弹窗静帧（手机档）----------
+   backdrop-filter 贵，不是贵在滤镜本身，而是贵在**身后每帧都在变**：Skia 缓存一条滤镜结果的
+   键里带着源内容版本号（srcGenID），身后那张 canvas 一动版本号就变，整条
+   3×feDisplacementMap 链每帧从头重算。沙箱受控实测（同一套三层嵌套链，CPU 核秒）：
+     背景静止 ×0.49 · 背景每帧变 ×1.43 · 每帧还重写位移图 ×3.91
+   所以弹窗一开就把画面压到 ~12fps：剩下那 48 帧 backdrop 一模一样，玻璃基本不要钱。
+   代价是弹窗后面的树变成慢动作——只在 pointer:coarse 上启用，桌面不受影响。 */
+const CALM_MS = 83;                       // ≈12fps
+let uiCalm = false, calmNext = 0, calmAcc = 0;
+function setUiCalm(on){
+  if (uiCalm === on) return;
+  uiCalm = on; calmNext = 0; calmAcc = 0;
+  /* cornerSheen 动的是 background-position（不是可合成属性）→ 每帧重绘一个带两层
+     drop-shadow 的 background-clip:text 元素，而它就压在面板身后，是第二个"必变源"。 */
+  const c = document.getElementById('corner');
+  if (c) c.style.animationPlayState = on ? 'paused' : '';
+}
+
 function loop(now){
   if (!running) return;
   /* 只准一条链：切走再回来时，隐藏前挂起的旧回调会被浏览器续上，visibilitychange 里
@@ -975,11 +1003,20 @@ function loop(now){
   morphTick(Math.min(0.25, dtr));               // 开合按**真实时间**走（掉帧时不要变慢动作）
   wallTick(Math.min(0.25, dtr));                // [v2.9] 照片墙独立计价
 
-  ctx.setTransform(1,0,0,1,0,0);
-  ctx.clearRect(0,0,cv.width,cv.height);        // #sky 透明，底下就是 #gl
-  ctx.setTransform(DPR,0,0,DPR,0,0);
-  if (GL) glTick(now, dt);
-  drawFocusOverlay();                           // v2.3：放大那张走 #sky 高清层
+  /* 静帧帧：什么都不重画（#sky 不清、GL 不出帧、高清层不画），backdrop 保持上一帧不变，
+     玻璃那几条链就能命中缓存。被跳过的时间攒进 calmAcc，下一下真帧一次性补上，
+     免得场景变成 1/8 慢动作。 */
+  if (uiCalm && now < calmNext){
+    calmAcc += dtr;
+  } else {
+    calmNext = now + CALM_MS;
+    if (calmAcc){ dt = Math.min(0.05, dt + calmAcc); calmAcc = 0; }
+    ctx.setTransform(1,0,0,1,0,0);
+    ctx.clearRect(0,0,cv.width,cv.height);        // #sky 透明，底下就是 #gl
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    if (GL) glTick(now, dt);
+    drawFocusOverlay();                           // v2.3：放大那张走 #sky 高清层
+  }
 
   /* 调试快照（CHECKLIST 1.8 / DESIGN §18 第 9 行让你抄的就是这一串）。
      以前这里还统计 2D 粒子池（alive/bad/avgDist/targets）——池随兜底删了，
@@ -1823,14 +1860,44 @@ document.addEventListener('fullscreenchange', ()=>{
     const f = document.getElementById(el.dataset.gf);
     if (!w || !h || !f) return;
     const r = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 22;
+    /* 尺寸和圆角没变就直接走人。位移图是 mapFor() 现拼的、里面带 Math.random() 的 id，
+       所以每次 setAttribute('href') 都是一张**全新的** SVG 图：重新解码、并且按 Skia 的
+       `~SkImageFilter_Base()` 会把旧滤镜的整批缓存 purge 掉——等于把这条链从头建一遍。
+       实测"每帧重写位移图"比"只挂链不重写"贵 2.7 倍（×3.91 vs ×1.43）。 */
+    const key = w + 'x' + h + 'x' + r;
+    if (el.__gk === key) return;
+    el.__gk = key;
     f.querySelector('feImage').setAttribute('href', mapFor(w, h, r));
     f.querySelectorAll('feDisplacementMap').forEach((m, i) => m.setAttribute('scale', P.scale + P.offsets[i]));
     const soft = f.querySelector('feGaussianBlur');
     if (soft) soft.setAttribute('stdDeviation', P.displace);
   };
-  const ro = new ResizeObserver((list) => { for (const e of list) sync(e.target); });
+  /* ResizeObserver 合帧：软键盘弹起 / 地址栏收放 / 换档会让它连发一串事件，
+     一帧里来了几个就攒成一批，只重建一次。 */
+  const pend = new Set();
+  let roRaf = 0;
+  const ro = new ResizeObserver((list) => {
+    for (const e of list) pend.add(e.target);
+    if (roRaf) return;
+    roRaf = requestAnimationFrame(() => {
+      roRaf = 0;
+      const batch = Array.from(pend); pend.clear();
+      batch.forEach(sync);
+    });
+  });
+  /* 手机档只让"外壳"挂折射。一个 backdrop-filter 就是一个 backdrop root（MDN 定义），
+     嵌套时子层只能采到父子之间的内容、用不上父层已经算好的那张快照 → 每多一层就多一次
+     完整物化。实测同面积 1 层 ×1.12、3 层嵌套 ×1.43（CPU 核秒）。内层改成不带 blur 的
+     半透明底板：高光、亮边、内发光、圆角都保留，看着仍是一整块玻璃，只是不再各自折射。
+     想连手机也要整套材质，把 DEEP 写死 true 即可（代价见上）。 */
+  const DEEP = !COARSE;
   document.querySelectorAll('.glass[data-gf]').forEach((el) => {
     el.classList.add('glive');
+    if (!DEEP && el.matches('.ubox,.usend')){
+      el.classList.add('gflat');
+      el.style.backdropFilter = 'none';
+      return;
+    }
     el.style.backdropFilter = 'url(#' + el.dataset.gf + ') saturate(' + P.sat + ')';
     sync(el);
     ro.observe(el);
@@ -2321,6 +2388,7 @@ requestAnimationFrame(loop);
     /* 菜单两行逐字进场（SplitText 的 rise）：弹窗每次打开都重演一次 */
     SplitText.reveal(photoLab); SplitText.reveal(textLab);
     if (window.glassSync) window.glassSync(panel);   // 动画开始前按当前尺寸把位移图坐实
+    if (COARSE) setUiCalm(true);                     // 手机：弹窗开着就把身后画面压到 ~12fps
     readLimits();
   }
   /* 传输中不关（除非 force）：关了以后"到底送出去没有"就看不见了，
@@ -2329,6 +2397,7 @@ requestAnimationFrame(loop);
     if (busy && !force){ say('正在传，稍等一下下……'); return; }
     panel.classList.remove('open'); upl.classList.remove('open');
     upl.setAttribute('aria-expanded', 'false');
+    setUiCalm(false);                                // 画面还给场景（非手机档本来就是 false）
     showMenu(); say('');
     /* 只收起、不清字段：误点外面不该把人写了一半的祝福抹掉。清空只在送成功之后（wipe）。 */
   }
@@ -2387,11 +2456,34 @@ requestAnimationFrame(loop);
       showForm('image'); bad('这张 ' + Math.round(f.size / 1048576) + ' MB，超过 '
         + mb(limits.max_upload_bytes) + ' MB 上限，换一张小一点的'); return;
     }
-    picked = f;
+    picked = f;                                       // 上传仍然发**原文件**，下面动的只是显示源
     if (shotUrl) URL.revokeObjectURL(shotUrl);
-    shotUrl = URL.createObjectURL(f);
+    shotUrl = URL.createObjectURL(f);                 // 先立刻见图，压缩在后台补
     shotImg.src = shotUrl; shot.classList.add('on');
     showForm('image');
+    /* 手机原图常见 3000×4000：解码位图 ~40MB，而这张预览嵌在玻璃里、每帧都要重采样一遍，
+       Chromium 的 GPU 合成文档原话是"带宽受限的平台上位图纹理上传是非平凡的瓶颈"。
+       所以后台再压一张长边 ≤1200 的换上（本来就更小就不动，避免反被放大）。
+       createImageBitmap 的 rotate 默认就是 from-image，EXIF 方向不变；
+       任何一步失败都保留上面那张原图预览，不影响上传。 */
+    if (window.createImageBitmap && HTMLCanvasElement.prototype.toBlob){
+      const src = f, mime = /^image\/(png|webp)$/.test(f.type || '') ? f.type : 'image/jpeg';
+      Promise.resolve(createImageBitmap(f)).then((bmp) => {
+        const k = Math.min(1, 1200 / Math.max(bmp.width, bmp.height));
+        if (k >= 1){ bmp.close(); return; }
+        const box = document.createElement('canvas');
+        box.width = Math.round(bmp.width * k); box.height = Math.round(bmp.height * k);
+        box.getContext('2d').drawImage(bmp, 0, 0, box.width, box.height);
+        bmp.close();
+        box.toBlob((bl) => {
+          if (!bl || picked !== src) return;          // 期间换过图/已送出就别再动画面
+          const old = shotUrl;
+          shotUrl = URL.createObjectURL(bl);
+          shotImg.src = shotUrl;
+          if (old) URL.revokeObjectURL(old);
+        }, mime, 0.86);
+      }).catch(() => {});
+    }
   });
 
 
