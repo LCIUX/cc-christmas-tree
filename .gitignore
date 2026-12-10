@@ -3,7 +3,7 @@ backend/.env
 backend/.env.*
 !backend/.env.example
 backend/data/
-backend/**/__pycache__/
+**/__pycache__/
 **/*.pyc
 .pytest_cache/
 .venv/
