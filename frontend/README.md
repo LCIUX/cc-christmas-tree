@@ -89,7 +89,9 @@ backdrop 一旦不动，滤镜结果就能复用。实测有效（GL 出帧 0、
 
 | # | 做法 | 关键点 |
 | --- | --- | --- |
-| 1 | 玻璃不再采样实时背景，改采样**自己的快照** | 每个外壳内部插一张 `<canvas class="gbg">`，`loop()` 在 GL 出帧之后调 `glassSnapTick(now)`，把 `#gl` + `#sky` 对应区域抓进去；那条 SVG 位移链从 `backdrop-filter` 搬到**元素级** `filter` 上，像素一样、观感一样，但采样次数从每帧变成每 `SNAP_MS`（500ms）一次 |
+| 1 | 玻璃不再采样实时背景，改采样**自己的快照** | 每个外壳内部插两块 `<canvas class="gbg">`，`loop()` 在 GL 出帧之后调 `glassSnapTick(now)`，把 `#gl` + `#sky` 对应区域抓进背后那块，然后用 `XFADE`(0.15s) 的透明度过渡交换；那条 feImage + 3×`feDisplacementMap` 链从 `backdrop-filter` 搬到**元素级** `filter` 上。像素一样、观感一样，但重算次数从每帧 60 次降到 `SNAP_MS`(130ms) ≈ 7.7 次/秒 |
+| 1b | 为什么是"两块 canvas 交换"而不是一块 | 低频抓会带来**台阶感**（用户 2026-12-10：整体不卡了，但"弹窗里面的画面不够丝滑"）。把"采样"和"显示"分开：仍然低频抓，但两次快照之间用一次淡入淡出接上——合成器混合的是两张**已经算完滤镜**的层，所以观感连续。代价实测 +27%~41%（相对单层静止），仍远低于每帧重算。想回到"直接跳变"：把 `XFADE` 设成 0 |
+| 1c | 抓图区域用布局坐标，不用 `getBoundingClientRect` | 弹窗开合自带 `transform:translateY(-8px) scale(.94)`，rect 会把它算进去 → 动画期间抓到的区域是错的，映象先偏一下再回正（也是"跳"的一部分）。`layoutBox()` 走 `offsetLeft/offsetTop` 链，与两张 fixed canvas 同一套坐标，顺带把 `html.rotl` 的特判消掉了 |
 | 2 | 全页 `backdrop-filter` 归零 | JS 对五个 `.glass[data-gf]` 一律写 `backdropFilter='none'`（含 CSS 里的磨砂兜底那条）→ **一个 backdrop root 都不剩**，没有回读、没有 tile resolve |
 | 3 | 内层不再各做一块玻璃 | `.ubox` / `.usend` 走 `.glass.gflat` 实底（高光/亮边/内发光照旧）。旧版里"触屏才降级 + CSS 媒体查询补 iOS"那套分支全部删掉，因为 iOS 现在也跑 `glassButtons()` 了 |
 | 4 | 位移图同尺寸不重建 + ResizeObserver 合帧 | `sync()` 按"宽×高×圆角"存键早退；RO 攒进一个 rAF。位移图是 `mapFor()` 现拼的、内含 `Math.random()`，每次写 `href` = 新建一条滤镜 + 重新解码一张 SVG（实测这项最贵，×3.91） |
@@ -106,8 +108,9 @@ backdrop 一旦不动，滤镜结果就能复用。实测有效（GL 出帧 0、
 - **快照只拿得到 canvas，拿不到 DOM 层**：`#corner` 的花体字、桌面那面 DOM 照片墙不会出现在玻璃里。
   实测面板均亮度 36.8 vs 旧版 40.4（少了 #corner 的粉光），偏暗一点对文字可读性反而有利。
   真要它们进玻璃，得把它们也画进一张离屏 canvas，别指望 `drawImage` 能截 DOM。
-- CSS 旋转兜底（`html.rotl`，body 被 `rotate(90deg)`）下 `getBoundingClientRect()` 是转完的视觉盒、
-  canvas 位图是转之前的，两者对不上 → `frames()` 在那条分支改用 `offsetLeft/offsetTop` 链取布局坐标。
+- 坐标一律走 `layoutBox()`（`offsetLeft/offsetTop` 链）。**别改回 `getBoundingClientRect()`**：
+  开合动画的 `scale(.94)` 会污染它，`html.rotl`（body 被 `rotate(90deg)`）下 rect 更是和 canvas
+  位图不在同一空间。两条坑一次解决。
 
 验收脚本 `outputs/verify_snap.py`（Chrome 手机 / Chrome 桌面 / Firefox UA 三档 × 改前改后）：
 五种玻璃元素 computed `backdrop-filter` 全为 `none`、`.gbg` 三张尺寸正确、滤镜挂在 canvas 上、

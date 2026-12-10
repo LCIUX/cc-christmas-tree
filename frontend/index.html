@@ -334,6 +334,7 @@ html.touch #dock .dsep{display:block}
    它是不透明的，所以 .glass.glive 那层压暗改由 capture() 烘进图里，别在这里再叠一遍。
    filter 由 JS 挂：能安全把 SVG 滤镜往 HTML 元素上搬的内核挂位移链，iOS 挂 blur。 */
 .glass .gbg{position:absolute;left:0;top:0;z-index:-1;display:block;pointer-events:none}
+   /* 过渡时长由 JS 用 XFADE 写进 style，别在 CSS 里再来一份，免得两处不同步 */
 .glass .gsheen,.glass .grim{position:absolute;inset:0;border-radius:inherit;pointer-events:none}
 .glass .gsheen{
   background:linear-gradient(135deg,rgba(255,255,255,.14) 0%,transparent 42%,transparent 64%,rgba(255,255,255,.05) 100%)
@@ -1876,11 +1877,16 @@ document.addEventListener('fullscreenchange', ()=>{
      手机是 tile-based GPU，回读 = 把 tile memory resolve 回主存再读回来，每层每帧一次；
      更致命的是 Skia 缓存一条滤镜结果的键里带着源内容版本号，身后 canvas 每帧动 → 每帧重算，
      一次缓存都命中不了。沙箱实测：同一套链 背景静止 ×0.49 / 背景每帧变 ×1.43 / 每帧重写位移图 ×3.91。
-     现在身后不再是实时画面，而是一张**静止的快照**：每 SNAP_MS 才更新一次，滤镜结果能被缓存，
+     现在身后不再是实时画面，而是一张**静止的快照**：每 SNAP_MS 抓一次，滤镜结果能被缓存，
      而且整页一个 backdrop root 都没有 → 场景不必冻结也照样跑满帧。
+     **但"低频抓"会带来台阶感**（玻璃里的映象一跳一跳），所以抓和显示要分开：
+     每张玻璃有两块 canvas，新快照画在背后那块，然后用一次 XFADE 的透明度过渡交换——
+     合成器混合的是两张**已经算好滤镜**的纹理，所以 60fps 连续，而重算仍然只有每秒几次。
      内层（.ubox / .usend）不再各做一块玻璃：它们本来就是压在面板上的底板，做成半透明实底
      视觉等价，顺手把嵌套层数归零。 */
-  const SNAP_MS = 500;                          // 快照刷新节奏：500ms = 每帧方案的 ~1/30
+  const SNAP_MS = 130;                           // 平时：~7.7 次/秒（旧的每帧是 60 次）
+  const SNAP_LIVE = 70;                          // 有人在拖场景时提到 ~14 次/秒，跟手
+  const XFADE = 0.15;                            // 两次快照之间的淡入淡出（秒），略大于间隔→永远在混，无台阶
   const TINT = 'rgba(6,10,18,.10)';             // .glass.glive 那层压暗，现在烘进快照（快照是不透明的）
   /* 快照只拿得到两张 canvas，拿不到 DOM 层（#corner 的花体字、桌面那面 DOM 照片墙）。
      所以玻璃里的映象会比真 backdrop 少这些——实测面板均亮度 36 vs 40（旧版采到了 #corner 的粉光），
@@ -1895,34 +1901,32 @@ document.addEventListener('fullscreenchange', ()=>{
     }
     return true;
   };
-  /* 元素盒子与两张画布盒子，都要落在**同一个坐标空间**里：
-     常规情形用 rect（两者都没被 transform，直接可比）；
-     CSS 旋转兜底（html.rotl：整个 body 被 rotate(90deg)）时 rect 是转完的视觉盒、
-     而 canvas 位图是转之前的，两者对不上——这时改走 offsetLeft/offsetTop 链，
-     它给的正是旋转前的布局坐标，跟 canvas 同一套。 */
-  function frames(el){
-    const gl = document.getElementById('gl'), sky = document.getElementById('sky');
-    if (document.documentElement.classList.contains('rotl')){
-      let x = 0, y = 0;
-      for (let n = el; n; n = n.offsetParent){ x += n.offsetLeft; y += n.offsetTop; }
-      const bw = document.body.offsetWidth || 1, bh = document.body.offsetHeight || 1;
-      const root = { x:0, y:0, w:bw, h:bh };
-      return { e:{ x, y, w:el.offsetWidth, h:el.offsetHeight }, g:root, k:root };
-    }
-    const r = el.getBoundingClientRect();
-    const box = (cv) => {
-      const b = cv && cv.getBoundingClientRect();
-      return b && b.width && b.height ? { x:b.left, y:b.top, w:b.width, h:b.height }
-                                      : { x:0, y:0, w:innerWidth || 1, h:innerHeight || 1 };
-    };
-    return { e:{ x:r.left, y:r.top, w:r.width, h:r.height }, g:box(gl), k:box(sky) };
+  /* 一律用**布局坐标**（offsetLeft/offsetTop 链 + offsetWidth/Height），不用
+     getBoundingClientRect：rect 会把祖先的 transform 算进去，而
+     ① 弹窗开合本身带 `transform:translateY(-8px) scale(.94)`，用 rect 抓到的区域在动画期间是错的，
+        映象会先偏一下再回正——这正是"台阶/跳"的一部分来源；
+     ② CSS 旋转兜底（html.rotl，body 被 rotate(90deg)）下 rect 是转完的视觉盒，canvas 位图是转之前的，
+        两者根本不在一个空间。
+     布局坐标和两张全屏 canvas（position:fixed，自身没有 transform）是同一套，两边都能用。 */
+  function layoutBox(el){
+    let x = 0, y = 0;
+    for (let n = el; n; n = n.offsetParent){ x += n.offsetLeft; y += n.offsetTop; }
+    return { x, y, w: el.offsetWidth, h: el.offsetHeight };
   }
+  function frames(el){
+    const root = { x: 0, y: 0, w: (document.body.offsetWidth || innerWidth || 1),
+                              h: (document.body.offsetHeight || innerHeight || 1) };
+    return { e: layoutBox(el), g: root, k: root };
+  }
+  /* 画到"背后那块" canvas，再用透明度过渡交换。淡入淡出混合的是两张**已经算完滤镜**的层，
+     所以这一步不要重算滤镜的钱，只是合成器叠一层——台阶感被抹掉，成本却还是低频的。 */
   function capture(el){
-    const c = el.__gbg; if (!c) return;
+    const cs = el.__gbgs; if (!cs) return;
     const { e, g, k } = frames(el);
     const w = Math.round(e.w), h = Math.round(e.h);
     if (w < 2 || h < 2) return;
     const d = Math.min(2, window.devicePixelRatio || 1);
+    const i = 1 - el.__gbgI, c = cs[i];
     if (c.width !== Math.round(w * d) || c.height !== Math.round(h * d)){
       c.width = Math.round(w * d); c.height = Math.round(h * d);
       c.style.width = w + 'px'; c.style.height = h + 'px';
@@ -1932,24 +1936,29 @@ document.addEventListener('fullscreenchange', ()=>{
     x.fillStyle = '#060d16'; x.fillRect(0, 0, w, h);          // 页面底色：越界处不至于发黑
     const paste = (cv, src) => {
       if (!cv || !cv.width || !cv.height) return;
-      /* 源矩形：元素在视口里的位置换算到那张画布的位图坐标（#gl 的位图比 CSS 尺寸小得多，
-         移动端只有 ~443×960，所以必须按比例，不能用 px 直接减）。
-         目标矩形：整张快照铺满 (0,0,w,h) —— 快照画布的原点就是元素左上角，
-         这里写成 e.x/e.y 会把画面甩到画布外面去（我第一版就栽在这儿，玻璃里只剩底色）。 */
+      /* 源矩形：按比例换算到那张画布的位图坐标（#gl 的位图比 CSS 尺寸小得多，移动端只有 ~443×960）。
+         目标矩形必须是 (0,0,w,h) —— 快照画布的原点就是元素左上角，
+         写成 e.x/e.y 会把画面甩到画布外面去（我第一版就栽在这儿，玻璃里只剩底色）。 */
       const sx = (e.x - src.x) / src.w * cv.width, sy = (e.y - src.y) / src.h * cv.height;
       const sw = e.w / src.w * cv.width, sh = e.h / src.h * cv.height;
-      try { x.drawImage(cv, sx, sy, sw, sh, 0, 0, e.w, e.h); } catch (err) {}
+      try { x.drawImage(cv, sx, sy, sw, sh, 0, 0, w, h); } catch (err) {}
     };
     paste(document.getElementById('gl'), g);
     paste(document.getElementById('sky'), k);                  // 高清层（放大那张照片）也在身后
     x.fillStyle = TINT; x.fillRect(0, 0, w, h);
+    c.style.opacity = '1'; cs[el.__gbgI].style.opacity = '0';
+    el.__gbgI = i;
   }
   const snapAll = () => { for (const el of reg) if (shown(el)) capture(el); };
   window.glassSnap = snapAll;                                  // 留给人工触发/取证
   window.glassSnapNow = () => { wantNow = 1; };                // 让主循环在**画完的同一帧**里抓
   function snapTick(now){                                      // 必须由 loop() 在 glTick 之后调用
     if (!wantNow && now < nextAt) return;
-    wantNow = 0; nextAt = now + SNAP_MS;
+    wantNow = 0;
+    /* 拖场景的那阵子跟手一点（SNAP_LIVE），松手自动回到平时节奏。
+       ptr 是主脚本里的指针表，这里只读不写。 */
+    const live = typeof ptr === 'object' && ptr && ptr.size > 0;
+    nextAt = now + (live ? SNAP_LIVE : SNAP_MS);
     snapAll();
   }
   window.glassSnapTick = snapTick;
@@ -1959,12 +1968,18 @@ document.addEventListener('fullscreenchange', ()=>{
     /* 把 backdrop-filter 显式关掉（含 CSS 里那条磨砂兜底）：一个 backdrop root 都不留。 */
     el.style.backdropFilter = 'none'; el.style.webkitBackdropFilter = 'none';
     if (el.matches('.ubox,.usend')){ el.classList.add('gflat'); return; }
-    const c = document.createElement('canvas');
-    c.className = 'gbg'; c.setAttribute('aria-hidden', 'true');
-    el.insertBefore(c, el.firstChild);
-    el.__gbg = c;
-    c.style.filter = CHAIN ? 'url(#' + el.dataset.gf + ') saturate(' + P.sat + ')'
-                           : 'blur(9px) saturate(1.4) brightness(1.04)';
+    const f = CHAIN ? 'url(#' + el.dataset.gf + ') saturate(' + P.sat + ')'
+                    : 'blur(9px) saturate(1.4) brightness(1.04)';
+    const cs = [0, 1].map(() => {
+      const c = document.createElement('canvas');
+      c.className = 'gbg'; c.setAttribute('aria-hidden', 'true');
+      c.style.filter = f;
+      c.style.transition = 'opacity ' + XFADE + 's linear';   // 交换靠它把台阶抹平
+      el.insertBefore(c, el.firstChild);
+      return c;
+    });
+    cs[1].style.opacity = '0';                                 // 第二块先藏着，等第一次交换
+    el.__gbgs = cs; el.__gbgI = 0;
     sync(el); capture(el);
     ro.observe(el); reg.push(el);
   });
