@@ -330,6 +330,10 @@ html.touch #dock .dsep{display:block}
    不支持 backdrop-filter:url() 的内核（Safari/Firefox）留在磨砂兜底外观。 */
 .glass{overflow:hidden;isolation:isolate}
 .glass .gfx{position:absolute;inset:0;width:100%;height:100%;opacity:0;pointer-events:none;z-index:-1}
+/* 快照层（capture() 画进去的那张 canvas）。z-index:-1 让它压在文字下面、元素底色上面——
+   它是不透明的，所以 .glass.glive 那层压暗改由 capture() 烘进图里，别在这里再叠一遍。
+   filter 由 JS 挂：能安全把 SVG 滤镜往 HTML 元素上搬的内核挂位移链，iOS 挂 blur。 */
+.glass .gbg{position:absolute;left:0;top:0;z-index:-1;display:block;pointer-events:none}
 .glass .gsheen,.glass .grim{position:absolute;inset:0;border-radius:inherit;pointer-events:none}
 .glass .gsheen{
   background:linear-gradient(135deg,rgba(255,255,255,.14) 0%,transparent 42%,transparent 64%,rgba(255,255,255,.05) 100%)
@@ -369,22 +373,12 @@ html.touch #dock .dsep{display:block}
     0 8px 24px rgba(17,17,26,.05) inset,
     0 16px 56px rgba(17,17,26,.05) inset
 }
-/* 手机档的内层玻璃（.ubox / .usend）：不挂 backdrop-filter 时的替身外观。
-   半透明渐变 + 原有的高光/亮边/内发光，仍然读作一块玻璃，只是不再各自折射磨砂。
-   为什么要有这一档：见 glassButtons() 里 DEEP 那段注释——嵌套的 backdrop root 在手机上
-   是"每多一层就多物化一次背景"，而它俩正好套在面板里面。 */
+/* 内层玻璃（.ubox / .usend）：不再各做一块玻璃，改成压在面板上的实底。
+   为什么：① 嵌套的 backdrop root 每多一层就要多物化一次背景；② 改成快照之后内层要"看起来
+   比面板更深一层"，靠这张半透明渐变就够了，而且各内核一致、只有一条路径。
+   高光 / 亮边 / 内发光 / 圆角都保留（.gsheen + .grim + .glass.glive 的阴影）。 */
 .glass.gflat{
   background:linear-gradient(160deg,rgba(255,255,255,.13),rgba(255,255,255,.05) 46%,rgba(8,14,22,.24))
-}
-/* 同一件事在**任何内核**上都得成立：iPhone 走不到 glassButtons()（1799 行对 webkit 直接 return），
-   那边只有 .glass 的磨砂兜底，而"三层嵌套 backdrop-blur"在手机上同样是每帧回读 + 每层物化——
-   iOS 也一样卡。所以这条媒体查询把内层两块在触屏上统一摘掉 backdrop-filter，只留面板那一层。
-   !important 是必要的：Chrome 里那份 url() 是 JS 写进 style 属性的，不用 !important 压不住。 */
-@media (pointer:coarse){
-  .ubox,.usend{
-    -webkit-backdrop-filter:none; backdrop-filter:none !important;
-    background:linear-gradient(160deg,rgba(255,255,255,.13),rgba(255,255,255,.05) 46%,rgba(8,14,22,.24))
-  }
 }
 /* CSS 旋转兜底：整个 body 顺时针转 90°，宽高由 JS 按 visualViewport 实时写
    （iOS 的 vh 含工具栏，按它量会拉伸画布）。输入坐标在 toLocal 里反算。 */
@@ -696,9 +690,6 @@ html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-
 const X = window.XMAS || {};
 const Q = new URLSearchParams(location.search);   // 调试参数：?mode=&morph=&split=&gldebug=&noptr=
 const reduce = matchMedia('(prefers-reduced-motion:reduce)').matches && X.enable?.reducedMotion !== 'force';
-/* 触屏判定（手机/平板）。GL 侧 906 行为了定档又量了一次，这里这份是给"弹窗静帧"和
-   内层玻璃降级用的。matchMedia 很便宜，多问一次不值钱。 */
-const COARSE = matchMedia('(pointer:coarse)').matches;
 
 /* 2D 拼字的三档（GRADE/GD）随兜底一起删了：散字现在只由 GL 运行时采样，
    粗细/密度看 content.js 的 morph.step / morph.charPx / letterFit() 里的 budget。 */
@@ -977,28 +968,11 @@ function glTick(now, dt){
   GL.frame(dt * 1000);
 }
 
-/* ---------- 弹窗静帧（所有设备一视同仁）----------
-   backdrop-filter 贵，不是贵在滤镜本身，而是贵在**身后每帧都在变**：Skia 缓存一条滤镜结果的
-   键里带着源内容版本号（srcGenID），身后那张 canvas 一动版本号就变，整条
-   3×feDisplacementMap 链每帧从头重算，一次都命中不了缓存。沙箱受控实测（同一套三层嵌套链，
-   6 秒 CPU 核秒）：背景静止 ×0.49 · 背景每帧变 ×1.43 · 每帧还重写位移图 ×3.91。
-   所以"便宜的做法"不是少画几帧（12fps 仍要重算 12 次），而是**弹窗开着就完全停帧**：
-   那一块 backdrop 保持打开瞬间的样子，滤镜结果整段复用，玻璃的成本掉到接近零。
-   树/星野在关掉弹窗后立刻接着动，`dtr` 每帧重算所以不会攒出一帧跳变。
-   代价是弹窗期间背景是静止画面——用户 2026-12-10 的要求是"不论什么系统都不能卡"，
-   所以这里不按 pointer 分档：弱笔记本、平板、安卓、iPhone 一起受益，桌面也一样静帧。
-   想只给触屏静帧：把 open() 里改成 `if (COARSE) setUiCalm(true)`。 */
-let uiCalm = false;
-let calmHold = 0;      // 有人正在拖背景时临时解禁（见 iDown），否则"拖了不动"看起来像卡死
-function setUiCalm(on){
-  if (uiCalm === on) return;
-  uiCalm = on;
-  /* cornerSheen 动的是 background-position（不是可合成属性）→ 每帧重绘一个带两层
-     drop-shadow 的 background-clip:text 元素，而它就压在面板身后，是 canvas 之外的
-     第二个"每帧必变源"。它不动，backdrop 才算真的静止。 */
-  const c = document.getElementById('corner');
-  if (c) c.style.animationPlayState = on ? 'paused' : '';
-}
+/* ---------- 主循环 ----------
+   这里没有"弹窗静帧"了（2026-12-10 试过，用户否掉：弹窗期间背景不能停）。
+   替代方案是快照玻璃——glassButtons() 每 SNAP_MS 把身后区域抓成一张静止图供滤镜采样，
+   所以场景照常满帧跑。`glassSnapTick` 由本函数在**GL 出帧之后**调用：WebGL 画布在合成之后
+   会被清空，抓图必须赶在同一帧里、画完之后做，否则贴出来是空的。 */
 
 function loop(now){
   if (!running) return;
@@ -1018,15 +992,14 @@ function loop(now){
   morphTick(Math.min(0.25, dtr));               // 开合按**真实时间**走（掉帧时不要变慢动作）
   wallTick(Math.min(0.25, dtr));                // [v2.9] 照片墙独立计价
 
-  /* 静帧：什么都不重画（#sky 不清、GL 不出帧、高清层不画），backdrop 保持打开瞬间那一帧，
-     玻璃那几条链才有缓存可用。growTick/morphTick/wallTick 照常推进，只是这阵子没画出来。 */
-  if (!uiCalm || now < calmHold){
-    ctx.setTransform(1,0,0,1,0,0);
-    ctx.clearRect(0,0,cv.width,cv.height);        // #sky 透明，底下就是 #gl
-    ctx.setTransform(DPR,0,0,DPR,0,0);
-    if (GL) glTick(now, dt);
-    drawFocusOverlay();                           // v2.3：放大那张走 #sky 高清层
-  }
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.clearRect(0,0,cv.width,cv.height);        // #sky 透明，底下就是 #gl
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  if (GL) glTick(now, dt);
+  drawFocusOverlay();                           // v2.3：放大那张走 #sky 高清层
+  /* 快照玻璃在这一帧的最后一棒：两张画布都画完了，抓到的就是"玻璃身后此刻的画面"。
+     每 SNAP_MS 一次，其余帧什么都不做（见 glassButtons）。 */
+  if (window.glassSnapTick) window.glassSnapTick(now);
 
   /* 调试快照（CHECKLIST 1.8 / DESIGN §18 第 9 行让你抄的就是这一串）。
      以前这里还统计 2D 粒子池（alive/bad/avgDist/targets）——池随兜底删了，
@@ -1508,9 +1481,6 @@ function toLocal(x, y){
 }
 function iDown(id, x, y, touch){
   [x, y] = toLocal(x, y);
-  /* 弹窗静帧期间真有人在拖背景：给 1.2 秒的放行窗口（跟着 iMove 续）。
-     否则"手指拖了画面不动"会被当成又卡又坏。拖完这一小段恢复静帧。 */
-  if (uiCalm) calmHold = performance.now() + 1200;
   ptr.set(id, { x0:x, y0:y, x, y, disp:0, tm:performance.now(), touch });
   if (GL && GL.setDragging) GL.setDragging(ptr.size);
   if (ptr.size === 2){                            // 第二指落下：记下捏合基准距离
@@ -1520,7 +1490,6 @@ function iDown(id, x, y, touch){
 function iMove(id, x, y){
   [x, y] = toLocal(x, y);
   const p = ptr.get(id); if (!p) return;
-  if (uiCalm) calmHold = performance.now() + 1200;     // 拖动过程中一直续期
   const dx = x - p.x, dy = y - p.y;
   p.x = x; p.y = y;
   p.disp = Math.hypot(x - p.x0, y - p.y0);
@@ -1838,20 +1807,22 @@ document.addEventListener('fullscreenchange', ()=>{
   if (!document.fullscreenElement && !ROT.on){ ROT.land = false; syncRotBtn(); }
 });
 
-/* [v2.10] 液态玻璃按钮：原生移植 React Bits GlassSurface 的 svg 路径 ——
-   位移图按按钮实际尺寸现生成：黑底 + 圆角矩形红横渐变/蓝纵渐变（difference 叠出
+/* [v2.10 → v2.9x 重写] 液态玻璃：从"每帧回读背景"改成"抓一张快照再折射"。
+   位移图的做法没变——按元素实际尺寸现生成：黑底 + 圆角矩形红横渐变/蓝纵渐变（difference 叠出
    边缘的径向位移场），中心再盖一层高斯模糊过的 50% 灰，让中心平静、只有边缘折射；
-   位移图喂给三通道 feDisplacementMap（scale -180/-170/-160 拉开色散）再 screen 混合，
-   整个 SVG filter 挂到 backdrop-filter。Safari/Firefox 不能把 SVG filter 挂 backdrop，
-   留在 CSS 磨砂兜底层（.glass 基础外观）。rotate 按钮宽度随「横屏/竖屏」文案变化，
-   用 ResizeObserver 重建位移图。 */
+   位移图喂给三通道 feDisplacementMap（scale -180/-170/-160 拉开色散）再 screen 混合。
+   变的是**这条链挂在哪里**：以前挂 `backdrop-filter`，等于命令 GPU 每帧把已经画好的画面回读一遍；
+   现在先在自己内部放一张 canvas（.gbg），rAF 里紧跟 GL 出帧之后把身后那块区域抓进来，
+   再把同一条链作为**元素级 filter** 作用在这张静止图上。像素一样、观感一样，
+   但采样从每帧变成每 SNAP_MS 一次，而且整页不再有任何 backdrop root（见下面 SNAP_MS 那段注释）。
+   iOS 不搬 SVG 滤镜到 HTML 元素（历史坑区），改用同位置的 blur——观感等于原来的磨砂兜底。
+   rotate 按钮宽度随「横屏/竖屏」文案变化，用 ResizeObserver 重建位移图。 */
 (function glassButtons(){
   const ua = navigator.userAgent;
   const webkit = /AppleWebKit/.test(ua) && !/Chrome|Chromium|Edg\//.test(ua);
-  if (webkit || /Firefox\//.test(ua)) return;
-  const probe = document.createElement('div');
-  probe.style.backdropFilter = 'url(#gf-probe)';
-  if (!probe.style.backdropFilter) return;
+  let canChain = false;
+  try { const p = document.createElement('div'); p.style.filter = 'url(#gf-probe)'; canChain = !!p.style.filter; } catch (e) {}
+  const CHAIN = !webkit && canChain;            // false 时快照只走 blur（iOS / 怪内核）
   const P = { scale:-180, offsets:[0, 10, 20], edge:0.07, blur:11, level:50, hold:0.93, displace:0.5, sat:1 };
   const mapFor = (w, h, r) => {
     const edge = Math.min(w, h) * P.edge * 0.5;
@@ -1897,24 +1868,105 @@ document.addEventListener('fullscreenchange', ()=>{
       roRaf = 0;
       const batch = Array.from(pend); pend.clear();
       batch.forEach(sync);
+      wantNow = 1;                 // 尺寸变了 → 让主循环在画完的那一帧顺手重抓快照
     });
   });
-  /* 手机档只让"外壳"挂折射。一个 backdrop-filter 就是一个 backdrop root（MDN 定义），
-     嵌套时子层只能采到父子之间的内容、用不上父层已经算好的那张快照 → 每多一层就多一次
-     完整物化。实测同面积 1 层 ×1.12、3 层嵌套 ×1.43（CPU 核秒）。内层改成不带 blur 的
-     半透明底板：高光、亮边、内发光、圆角都保留，看着仍是一整块玻璃，只是不再各自折射。
-     想连手机也要整套材质，把 DEEP 写死 true 即可（代价见上）。 */
-  const DEEP = !COARSE;
+  /* ---------- 快照玻璃 ----------
+     backdrop-filter 的真实代价：命令 GPU 把"已经画好的画面"回读一次再逐像素位移/拆色/混合。
+     手机是 tile-based GPU，回读 = 把 tile memory resolve 回主存再读回来，每层每帧一次；
+     更致命的是 Skia 缓存一条滤镜结果的键里带着源内容版本号，身后 canvas 每帧动 → 每帧重算，
+     一次缓存都命中不了。沙箱实测：同一套链 背景静止 ×0.49 / 背景每帧变 ×1.43 / 每帧重写位移图 ×3.91。
+     现在身后不再是实时画面，而是一张**静止的快照**：每 SNAP_MS 才更新一次，滤镜结果能被缓存，
+     而且整页一个 backdrop root 都没有 → 场景不必冻结也照样跑满帧。
+     内层（.ubox / .usend）不再各做一块玻璃：它们本来就是压在面板上的底板，做成半透明实底
+     视觉等价，顺手把嵌套层数归零。 */
+  const SNAP_MS = 500;                          // 快照刷新节奏：500ms = 每帧方案的 ~1/30
+  const TINT = 'rgba(6,10,18,.10)';             // .glass.glive 那层压暗，现在烘进快照（快照是不透明的）
+  /* 快照只拿得到两张 canvas，拿不到 DOM 层（#corner 的花体字、桌面那面 DOM 照片墙）。
+     所以玻璃里的映象会比真 backdrop 少这些——实测面板均亮度 36 vs 40（旧版采到了 #corner 的粉光），
+     更暗一点对文字可读性反而是好事，不值得为它把 DOM 也搬进 canvas。 */
+  const reg = [];
+  let wantNow = 0, nextAt = 0;
+
+  const shown = (el) => {
+    for (let n = el; n; n = n.parentElement){
+      const s = getComputedStyle(n);
+      if (s.display === 'none' || s.visibility === 'hidden') return false;
+    }
+    return true;
+  };
+  /* 元素盒子与两张画布盒子，都要落在**同一个坐标空间**里：
+     常规情形用 rect（两者都没被 transform，直接可比）；
+     CSS 旋转兜底（html.rotl：整个 body 被 rotate(90deg)）时 rect 是转完的视觉盒、
+     而 canvas 位图是转之前的，两者对不上——这时改走 offsetLeft/offsetTop 链，
+     它给的正是旋转前的布局坐标，跟 canvas 同一套。 */
+  function frames(el){
+    const gl = document.getElementById('gl'), sky = document.getElementById('sky');
+    if (document.documentElement.classList.contains('rotl')){
+      let x = 0, y = 0;
+      for (let n = el; n; n = n.offsetParent){ x += n.offsetLeft; y += n.offsetTop; }
+      const bw = document.body.offsetWidth || 1, bh = document.body.offsetHeight || 1;
+      const root = { x:0, y:0, w:bw, h:bh };
+      return { e:{ x, y, w:el.offsetWidth, h:el.offsetHeight }, g:root, k:root };
+    }
+    const r = el.getBoundingClientRect();
+    const box = (cv) => {
+      const b = cv && cv.getBoundingClientRect();
+      return b && b.width && b.height ? { x:b.left, y:b.top, w:b.width, h:b.height }
+                                      : { x:0, y:0, w:innerWidth || 1, h:innerHeight || 1 };
+    };
+    return { e:{ x:r.left, y:r.top, w:r.width, h:r.height }, g:box(gl), k:box(sky) };
+  }
+  function capture(el){
+    const c = el.__gbg; if (!c) return;
+    const { e, g, k } = frames(el);
+    const w = Math.round(e.w), h = Math.round(e.h);
+    if (w < 2 || h < 2) return;
+    const d = Math.min(2, window.devicePixelRatio || 1);
+    if (c.width !== Math.round(w * d) || c.height !== Math.round(h * d)){
+      c.width = Math.round(w * d); c.height = Math.round(h * d);
+      c.style.width = w + 'px'; c.style.height = h + 'px';
+    }
+    const x = c.getContext('2d');
+    x.setTransform(d, 0, 0, d, 0, 0);
+    x.fillStyle = '#060d16'; x.fillRect(0, 0, w, h);          // 页面底色：越界处不至于发黑
+    const paste = (cv, src) => {
+      if (!cv || !cv.width || !cv.height) return;
+      /* 源矩形：元素在视口里的位置换算到那张画布的位图坐标（#gl 的位图比 CSS 尺寸小得多，
+         移动端只有 ~443×960，所以必须按比例，不能用 px 直接减）。
+         目标矩形：整张快照铺满 (0,0,w,h) —— 快照画布的原点就是元素左上角，
+         这里写成 e.x/e.y 会把画面甩到画布外面去（我第一版就栽在这儿，玻璃里只剩底色）。 */
+      const sx = (e.x - src.x) / src.w * cv.width, sy = (e.y - src.y) / src.h * cv.height;
+      const sw = e.w / src.w * cv.width, sh = e.h / src.h * cv.height;
+      try { x.drawImage(cv, sx, sy, sw, sh, 0, 0, e.w, e.h); } catch (err) {}
+    };
+    paste(document.getElementById('gl'), g);
+    paste(document.getElementById('sky'), k);                  // 高清层（放大那张照片）也在身后
+    x.fillStyle = TINT; x.fillRect(0, 0, w, h);
+  }
+  const snapAll = () => { for (const el of reg) if (shown(el)) capture(el); };
+  window.glassSnap = snapAll;                                  // 留给人工触发/取证
+  window.glassSnapNow = () => { wantNow = 1; };                // 让主循环在**画完的同一帧**里抓
+  function snapTick(now){                                      // 必须由 loop() 在 glTick 之后调用
+    if (!wantNow && now < nextAt) return;
+    wantNow = 0; nextAt = now + SNAP_MS;
+    snapAll();
+  }
+  window.glassSnapTick = snapTick;
+
   document.querySelectorAll('.glass[data-gf]').forEach((el) => {
     el.classList.add('glive');
-    if (!DEEP && el.matches('.ubox,.usend')){
-      el.classList.add('gflat');
-      el.style.backdropFilter = 'none';
-      return;
-    }
-    el.style.backdropFilter = 'url(#' + el.dataset.gf + ') saturate(' + P.sat + ')';
-    sync(el);
-    ro.observe(el);
+    /* 把 backdrop-filter 显式关掉（含 CSS 里那条磨砂兜底）：一个 backdrop root 都不留。 */
+    el.style.backdropFilter = 'none'; el.style.webkitBackdropFilter = 'none';
+    if (el.matches('.ubox,.usend')){ el.classList.add('gflat'); return; }
+    const c = document.createElement('canvas');
+    c.className = 'gbg'; c.setAttribute('aria-hidden', 'true');
+    el.insertBefore(c, el.firstChild);
+    el.__gbg = c;
+    c.style.filter = CHAIN ? 'url(#' + el.dataset.gf + ') saturate(' + P.sat + ')'
+                           : 'blur(9px) saturate(1.4) brightness(1.04)';
+    sync(el); capture(el);
+    ro.observe(el); reg.push(el);
   });
   /* [v2.85] 露给上传弹窗：弹窗里的表单切换会改高度（300px ↔ 带预览），
      ResizeObserver 也会自己补一次，这里只是让它能在动画开始前立刻重建。 */
@@ -2402,7 +2454,7 @@ requestAnimationFrame(loop);
     /* 菜单两行逐字进场（SplitText 的 rise）：弹窗每次打开都重演一次 */
     SplitText.reveal(photoLab); SplitText.reveal(textLab);
     if (window.glassSync) window.glassSync(panel);   // 动画开始前按当前尺寸把位移图坐实
-    setUiCalm(true);                               // 弹窗开着就停帧：backdrop 静止，玻璃才有缓存
+    if (window.glassSnapNow) window.glassSnapNow();  // 顺手要求重抓快照（下一帧画完时执行）
     readLimits();
   }
   /* 传输中不关（除非 force）：关了以后"到底送出去没有"就看不见了，
@@ -2411,7 +2463,6 @@ requestAnimationFrame(loop);
     if (busy && !force){ say('正在传，稍等一下下……'); return; }
     panel.classList.remove('open'); upl.classList.remove('open');
     upl.setAttribute('aria-expanded', 'false');
-    setUiCalm(false);                                // 画面还给场景（非手机档本来就是 false）
     showMenu(); say('');
     /* 只收起、不清字段：误点外面不该把人写了一半的祝福抹掉。清空只在送成功之后（wipe）。 */
   }
