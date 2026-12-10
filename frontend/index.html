@@ -46,6 +46,13 @@ body{
 @font-face{font-family:"XMasFlower";src:url("assets/fonts/xmas-flower.woff2") format("woff2");font-weight:600;font-display:swap}
 /* [v2.29] 大首字 T 专用（用户选定 Great Vibes）；fontsource latin 子集，42KB */
 @font-face{font-family:"GreatVibes";src:url("assets/fonts/great-vibes.woff2") format("woff2");font-weight:400;font-display:block}
+/* 上传弹窗那两行菜单文案专用（用户 2026-12-10 从 20 款样张里点了「阿里妈妈东方大楷」）。
+   这个家族不在 Google Fonts 上，字源是从 jsDelivr 的 cn-fontsource 分包（67 个 unicode-range
+   切片）pyftmerge 合并出来的；子集 44KB / 215 码位 = 两行文案 + 弹窗其余文案 + ASCII + 常见中文标点，
+   改文案不会掉回系统字体。许可与重裁办法见 frontend/FONTS-NOTICE.md。
+   font-display:block 而不是 swap：这文件在本地、只有 44KB，弹窗又是"打开才看得见"，
+   用 swap 反而会在逐字进场演到一半时换脸跳一下。*/
+@font-face{font-family:"XMasKai";src:url("assets/fonts/xmas-kai.woff2") format("woff2");font-weight:400;font-display:block}
 .flower{font-family:"XMasFlower",cursive}
 
 /* 两张画布：#gl 是 WebGL2（树、星云、照片、散字全在里面），#sky 只剩一件活——
@@ -231,7 +238,11 @@ html.touch #dock .dsep{display:block}
    再大就该动 SVG 的 viewBox 留白而不是继续加盒子——加盒子只会让行高变胖、字相对显小。 */
 .urow .icon,.uhead .icon{width:46px;height:46px;flex:0 0 auto;color:#fff;pointer-events:none}
 .urow .lab{display:flex;flex-direction:column;gap:2px;min-width:0}
-.urow .lab b{font-weight:600;font-size:15px;letter-spacing:.02em;white-space:nowrap}
+/* 两行菜单文案 = XMasKai（阿里妈妈东方大楷，用户选定）。
+   字重要写 400：这支字体只有一档，写 600 会让浏览器**合成假粗**，毛笔边锋糊成一团。
+   字距从 .02em 提到 .035em——楷体的撇捺比黑体宽，原字号下不加这点空隙会挤。 */
+.urow .lab b{font-family:"XMasKai",-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  font-weight:400;font-size:15px;letter-spacing:.035em;white-space:nowrap}
 /* SplitText 拆出来的每个字。inline-block 是必须的：inline 元素不可变换，transform 会没反应。 */
 .urow .lab b .sc{display:inline-block;will-change:transform,opacity}
 .usep{
