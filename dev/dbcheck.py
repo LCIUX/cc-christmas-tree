@@ -212,9 +212,32 @@ def verdict(parts: dict, ssl_ans: str, plain_ans: str, asyncpg_results: dict) ->
     encrypted_ok = [m for m in ok_modes if m in ("prefer", "require", "<默认>")]
     only_plain = bool(ok_modes) and set(ok_modes) <= {"disable"}
 
+    # 服务器在启动阶段就回了一条错误消息 —— 这条排在最前面：
+    # asyncpg 在 Windows 上经常读不到它（发完 FATAL 就关连接，proactor 竞态把消息吞了），
+    # 于是屏幕上只剩"connection was closed…"。真相其实已经印在 [2] 里了。
+    if plain_ans.startswith("E"):
+        lines.append("  关键发现：**明文启动包服务器是收的，而且回了一条 FATAL 错误消息**（就在上面 [2]）。")
+        lines.append("  而 asyncpg 只看到 connection was closed in the middle of operation ——")
+        lines.append("  这是 Windows proactor 的已知竞态：服务器发完 FATAL 立刻关连接，客户端来不及读，")
+        lines.append("  消息就丢了。所以**按 [2] 那句消息去改，别按 TLS 改**：")
+        lines.append("  `数据库 xxx 不存在` -> main.py 现在会自己问 pg_database 并建库；")
+        lines.append("  `permission denied` / 没有 pg_hba 条目 -> 是角色与 pg_hba 的事。")
+        return lines
+
     if ok_modes and "<默认>" in ok_modes:
         lines.append("  asyncpg 默认就能连上 -> TLS 协商不是你的问题。")
         lines.append("  要是 main.py 仍然起不来，把它的报错原文贴回来（别只贴最后一行）。")
+        return lines
+
+    # 库名不存在要单独认出来。注意这条**只能从 asyncpg 那几行读**：
+    # [2] 的明文启动包探测只读到 `R`（认证请求）就结束了——PG 是"先认证、后报库不存在"，
+    # 不把 scram 走完就拿不到那句 FATAL。反过来 Windows 上 asyncpg 常常又读不到它
+    # （服务器发完 FATAL 立刻关连接，proactor 竞态把消息吞了），所以两边都要看。
+    missing = [r for r in asyncpg_results.values() if "does not exist" in r.lower()]
+    if missing and not ok_modes:
+        lines.append("  形状：连接层是通的，报的是**目标库不存在**：" + missing[0][:120])
+        lines.append("  main.py 现在会先问维护库的 pg_database、没有就替你 CREATE DATABASE，"
+                     "重跑一次即可；这里不建库是因为 dbcheck 只做只读的事。")
         return lines
 
     if only_plain and server_tls:
