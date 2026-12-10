@@ -257,22 +257,21 @@ html.touch #dock .dsep{display:block}
 #u-shot img{display:block;width:100%;max-height:132px;object-fit:cover}
 .uinp{
   display:block;width:100%;margin:0 0 8px;padding:9px 11px;border:0;border-radius:13px;
-  background:rgba(0,0,0,.22);color:#fff;font:inherit;font-size:14px;
+  background:rgba(0,0,0,.34);color:#fff;font:inherit;font-size:14px;   /* 弹窗玻璃把背后的星树折进来，写进去的字会压在亮斑上读不清，所以这层底比别处重一点 */
   box-shadow:inset 0 0 0 1px rgba(255,255,255,.16);
   user-select:text;-webkit-user-select:text;touch-action:auto;outline:none
 }
 .uinp:focus{box-shadow:inset 0 0 0 1px rgba(233,196,106,.72)}
 .uinp::placeholder{color:rgba(244,241,232,.42)}
-textarea.uinp{min-height:92px;resize:none;line-height:1.5;overscroll-behavior:contain}
-.ufoot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:2px 6px 2px}
-#uform.img .ufoot{justify-content:flex-end}
-#u-count{font-size:11.5px;opacity:.55;color:#fff;font-variant-numeric:tabular-nums}
+textarea.uinp{min-height:126px;resize:none;line-height:1.5;overscroll-behavior:contain}
+.ufoot{display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:2px 6px 2px}
+/* 送出键：外观全部交给 .glass（磨砂兜底档 + .glive 的 svg 档），这里只定形状与字。
+   以前是金色渐变——那是第四种材质，用户要求"和现有按钮一样"，所以底色/阴影/高光一行都不留。 */
 .usend{
-  border:0;border-radius:999px;padding:9px 17px;cursor:pointer;
-  background:linear-gradient(180deg,#f0d494,#e9c46a);color:#241a08;
-  font:inherit;font-size:14px;font-weight:700;letter-spacing:.02em;
-  box-shadow:0 2px 10px rgba(233,196,106,.28)
+  position:relative;border:0;border-radius:999px;padding:9px 20px;cursor:pointer;
+  color:#fff;font:inherit;font-size:14px;font-weight:700;letter-spacing:.02em
 }
+.usend b{position:relative;z-index:2;text-shadow:0 1px 2px rgba(0,0,0,.85),0 0 9px rgba(6,8,15,.92)}
 .usend:active{transform:translateY(1px)}
 .usend[disabled]{opacity:.5;cursor:default;transform:none}
 #u-bar{display:block;height:3px;margin:8px 6px 0;border-radius:2px;
@@ -569,11 +568,30 @@ html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-
       <b id="u-title">写一段心里话</b>
     </div>
     <div id="u-shot"><img id="u-shot-img" alt=""></div>
-    <input class="uinp" id="u-nick" type="text" maxlength="24" placeholder="署名（可不填）"
-           autocomplete="off" spellcheck="false">
-    <textarea class="uinp" id="u-body" rows="4" maxlength="300" placeholder="要说的话……"></textarea>
-    <div class="ufoot"><span id="u-count">0/300</span>
-      <button class="usend" id="u-send" type="button">送出</button></div>
+    <textarea class="uinp" id="u-body" rows="5" maxlength="300" aria-label="心里话"></textarea>
+    <div class="ufoot">
+      <!-- [2026-12-10] 送出键改成和左边三个按钮、上传珠、弹窗同一块玻璃：
+           挂 .glass[data-gf] + 自己一份 gf-send 位移滤镜 + .gsheen/.grim，材质一行没新写。
+           文案包在 <b> 里：按钮里现在有 svg 和两层蒙皮，不能再用 textContent 整体替换。 -->
+      <button class="usend glass" id="u-send" type="button" data-gf="gf-send">
+        <svg class="gfx" aria-hidden="true"><defs>
+    <filter id="gf-send" color-interpolation-filters="sRGB" x="0%" y="0%" width="100%" height="100%">
+      <feImage x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="map"/>
+      <feDisplacementMap in="SourceGraphic" in2="map" scale="-180" xChannelSelector="R" yChannelSelector="G" result="dispR"/>
+      <feColorMatrix in="dispR" type="matrix" values="1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0" result="red"/>
+      <feDisplacementMap in="SourceGraphic" in2="map" scale="-170" xChannelSelector="R" yChannelSelector="G" result="dispG"/>
+      <feColorMatrix in="dispG" type="matrix" values="0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 1 0" result="green"/>
+      <feDisplacementMap in="SourceGraphic" in2="map" scale="-160" xChannelSelector="R" yChannelSelector="G" result="dispB"/>
+      <feColorMatrix in="dispB" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 1 0" result="blue"/>
+      <feBlend in="red" in2="green" mode="screen" result="rg"/>
+      <feBlend in="rg" in2="blue" mode="screen" result="tinted"/>
+      <feGaussianBlur in="tinted" stdDeviation="0.5"/>
+    </filter>
+  </defs></svg>
+        <span class="gsheen"></span><span class="grim"></span>
+        <b id="u-send-t">送出</b>
+      </button>
+    </div>
     <span id="u-bar" aria-hidden="true"><i></i></span>
     <p id="ustat" role="status" aria-live="polite"></p>
   </div>
@@ -2145,9 +2163,9 @@ requestAnimationFrame(loop);
   if (!upl || !panel) return;            // markup 被删掉时整块静默退出，别拖垮主流程
   const $ = (id) => document.getElementById(id);
   const menu = $('umenu'), form = $('uform'), title = $('u-title');
-  const nick = $('u-nick'), bodyEl = $('u-body'), shot = $('u-shot'), shotImg = $('u-shot-img');
-  const stat = $('ustat'), bar = $('u-bar').firstElementChild, count = $('u-count');
-  const fileEl = $('ufile'), send = $('u-send'), back = $('u-back');
+  const bodyEl = $('u-body'), shot = $('u-shot'), shotImg = $('u-shot-img');
+  const stat = $('ustat'), bar = $('u-bar').firstElementChild;
+  const fileEl = $('ufile'), send = $('u-send'), sendTxt = $('u-send-t'), back = $('u-back');
   const API = (Q.get('api') || X.apiBase || '/api').replace(/\/+$/, '');
 
   let kind = null, picked = null, busy = false, limits = null, shotUrl = '';
@@ -2180,18 +2198,15 @@ requestAnimationFrame(loop);
     kind = null; picked = null;
     if (shotUrl) { URL.revokeObjectURL(shotUrl); shotUrl = ''; }
     shot.classList.remove('on'); shotImg.removeAttribute('src');
-    nick.value = ''; bodyEl.value = ''; syncCount();
+    bodyEl.value = '';
   }
   function showMenu(){ form.classList.remove('on'); menu.style.display = ''; }
   function showForm(k){
     kind = k;
     menu.style.display = 'none'; form.classList.add('on');
     title.textContent = k === 'image' ? '分享一张照片' : '写一段心里话';
-    /* 图片模式没有正文字数可数：计数器和输入框一起收起，不然顶着一行 "0/500" 很费解 */
-    bodyEl.style.display = count.style.display = k === 'image' ? 'none' : '';
-    /* 计数器一藏，space-between 就把「送出」甩到左边去了；图片档让底栏靠右对齐 */
-    form.classList.toggle('img', k === 'image');
-    syncCount(); clearBar(); say('');
+    bodyEl.style.display = k === 'image' ? 'none' : '';
+    clearBar(); say('');
   }
 
   upl.addEventListener('click', (e) => { e.stopPropagation(); isOpen() ? close() : open(); });
@@ -2207,7 +2222,7 @@ requestAnimationFrame(loop);
   /* ---- 两个选项 ---- */
   const photo = $('u-photo'), text = $('u-text');
   photo.addEventListener('click', () => { fileEl.value = ''; fileEl.click(); });
-  text.addEventListener('click', () => { showForm('text'); nick.focus(); });
+  text.addEventListener('click', () => { showForm('text'); bodyEl.focus(); });
   [photo, text].forEach((el) => el.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); el.click(); }
   }));
@@ -2230,13 +2245,6 @@ requestAnimationFrame(loop);
     say('看好了就点「送出」（' + (f.size / 1024).toFixed(0) + ' KB）');
   });
 
-  /* ---- 字数 ---- */
-  function syncCount(){
-    const cap = Number(bodyEl.getAttribute('maxlength')) || 300;
-    count.textContent = (bodyEl.value || '').length + '/' + cap;
-  }
-  bodyEl.addEventListener('input', syncCount);
-  count.textContent = '0/' + (Number(bodyEl.getAttribute('maxlength')) || 300);
 
   /* ---- 限额：读到就把 maxlength 换成服务端的真值 ---- */
   function readLimits(){
@@ -2247,8 +2255,6 @@ requestAnimationFrame(loop);
         const L = j && j.data && j.data.limits; if (!L) return;
         limits = L;
         if (L.text_max_len) bodyEl.setAttribute('maxlength', L.text_max_len);
-        if (L.nickname_max_len) nick.setAttribute('maxlength', L.nickname_max_len);
-        syncCount();
       })
       .catch(() => {});           // 后端没起来也不该影响看树
   }
@@ -2283,18 +2289,16 @@ requestAnimationFrame(loop);
 
   async function doSend(){
     if (busy) return;
-    const who = nick.value.trim();
     let path, data, json = false;
     if (kind === 'image'){
       if (!picked) return bad('先选一张图');
       const fd = new FormData();
       fd.append('image', picked, picked.name || 'photo.jpg');
-      if (who) fd.append('nickname', who);
       path = '/uploads'; data = fd;
     } else {
       const t = (bodyEl.value || '').trim();
       if (!t) return bad('哪怕只写一句「圣诞快乐」呢');
-      path = '/texts'; json = true; data = JSON.stringify({ text:t, nickname: who || null });
+      path = '/texts'; json = true; data = JSON.stringify({ text:t });
     }
     busy = true; send.disabled = true; showBar(4); say('正在传……');
     try {
@@ -2302,8 +2306,8 @@ requestAnimationFrame(loop);
       showBar(100);
       const d = j && j.data;
       say((d && d.message) || '收到啦', 'tone-ok');
-      send.textContent = '已送出';
-      setTimeout(() => { close(); wipe(); send.textContent = '送出'; }, 1200);
+      sendTxt.textContent = '已送出';
+      setTimeout(() => { close(); wipe(); sendTxt.textContent = '送出'; }, 1200);
     } catch(err){
       clearBar(); bad(err && err.message ? err.message : '传失败了');
     } finally {
