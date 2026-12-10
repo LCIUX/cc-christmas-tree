@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""main.py —— 一条命令启动全部后端服务（PyCharm 里右键 Run 就行）。
-
+"""
 跑起来之后一共有三样东西，都在这个进程管下：
 
   1. PostgreSQL 16      pgserver 内嵌的二进制，数据在 .devdb/（不用装数据库、不用 docker）
@@ -88,9 +87,13 @@ def start_pg(args, cur: dict):
     try:
         import pgserver
     except ImportError:
-        log("[db] pgserver is not installed. Two ways forward:")
-        log("       pip install pgserver        (one command, embedded PostgreSQL 16)")
-        log("   or write DATABASE_URL=... into backend/.env to use your own PostgreSQL")
+        log(f"[db] pgserver is not installed in this interpreter: {sys.executable}")
+        log("     two ways forward, pick one:")
+        log(f'       "{sys.executable}" -m pip install pgserver')
+        log("       （或者在 PyCharm 底部的 Terminal 里直接敲 pip install pgserver，")
+        log("        那个终端用的就是当前项目解释器）")
+        log("     或者你已经有 PostgreSQL：把 DATABASE_URL=... 写进 backend/.env，")
+        log("     main.py 看到它就不再起内嵌库")
         sys.exit(2)
 
     pgdir = Path(args.db_dir).resolve()
@@ -402,16 +405,16 @@ def main() -> int:
     ap.add_argument("--local-only", action="store_true")
     args = ap.parse_args()
 
-    for mod, why in (("fastapi", "pip install -r backend/requirements.txt"),
-                     ("uvicorn", "pip install -r backend/requirements.txt"),
-                     ("psycopg", "pip install -r backend/requirements.txt"),
-                     ("PIL", "pip install -r backend/requirements.txt")):
+    deps = ("fastapi", "uvicorn", "psycopg", "PIL")
+    for mod in deps:
         try:
             __import__(mod)
         except ImportError:
-            log(f"[env] missing module {mod!r}. In PyCharm select the .venv interpreter, or run:")
-            log(f"      {why}")
-            log("      pip install pgserver")
+            log(f"[env] this interpreter is missing {mod!r}: {sys.executable}")
+            log("      装依赖（PyCharm 底部 Terminal 里敲 pip … 也一样）：")
+            log(f'      "{sys.executable}" -m pip install -r backend\\requirements.txt pgserver')
+            log("      想要干净环境就别用全局 Python：双击 dev\\start.bat 建一个 .venv，")
+            log("      然后 PyCharm 里把解释器换成 .venv\\Scripts\\python.exe")
             return 2
 
     db_dir = Path(args.db_dir).resolve()
