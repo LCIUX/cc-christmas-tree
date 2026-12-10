@@ -58,7 +58,7 @@ python -m backend.cli serve --port 8080   # 开发用；生产见第 5 节
 
 ```bash
 pip install -r backend/requirements-dev.txt
-python -m pytest backend/tests -q          # 71 条；没装 pgserver 就设 TEST_DATABASE_URL
+python -m pytest backend/tests -q          # 90 条；没装 pgserver 就设 TEST_DATABASE_URL
 ```
 
 ## 3. 接口
@@ -187,6 +187,21 @@ Python 的 `fileConfig` 默认 `disable_existing_loggers=True`，而 `AUTO_MIGRA
 一个还在干别的事的解释器里，钉死小版本等于把别人的依赖往下拽（旁边 pdfplumber 就明确要
 `Pillow>=12.2`），而降级的报错不会指名到我们头上。区间两端都在真库上把全套测试跑绿过，
 版本号记在文件注释里；真要精确复现就上 `pip freeze` 的锁文件。
+
+**连不上库时有 `dev/dbcheck.py`（`dev\dbcheck.bat`），别猜。** 它把四件事分开测：
+服务器对 `SSLRequest` 的回答（`S`/`N`）、明文 `StartupMessage` 收不收、asyncpg 在
+`<默认>/disable/prefer/require` 下各自的结果、以及 psycopg3 作为对照。四行一对，形状就出来了：
+只接受加密的库、库根本不提供 TLS、端口上没人听、握手协议对不上，是四种不同的修法。
+
+这条也记一个**错误的结论**，免得下次再照抄：用户机器上 `main.py` 报
+`ConnectionDoesNotExistError: connection was closed in the middle of operation`
+（Windows 叠一层 `WinError 64`）时，我先归因成"asyncpg 默认不发 SSLRequest，所以被
+`hostssl` 的库关了"，还顺手把 `DB_SSL` 默认写成 `prefer`。**拿真库验过才发现是错的**：
+用一个"收 SSLRequest 就回 S、收明文就关连接"的转发器测 asyncpg 0.30.0 和 0.31.0，
+不给 `ssl` 参数时它**先发的是 SSLRequest**，只有显式 `ssl='disable'` 才走明文。
+所以现在 `DB_SSL` **默认留空 = 不干预**，`test_config.py` 里第一条就钉着这个默认值——
+"修一个其实不存在的 bug"最容易以"看起来更稳"的形式回来。
+症状本身仍然值得留工具：那种报错的 traceback 里没有任何一句指向 TLS。
 
 ## 5. 上线（nginx 发静态 + 反代 /api）
 
