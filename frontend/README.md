@@ -27,7 +27,9 @@
 
 ## 第三方素材
 
-- 字体三支，全部 SIL OFL 1.1 且做了子集化，明细与体积见 `FONTS-NOTICE.md`。
+- 字体四支，都做了子集化：前三支 SIL OFL 1.1，第四支（`xmas-kai`，上传弹窗两行菜单用的
+  阿里妈妈东方大楷）**不是 OFL**，是厂商声明永久免费商用、版权仍属阿里巴巴，只随页发 215 码位子集。
+  明细、体积与重新裁字的命令见 `FONTS-NOTICE.md`。
 - 图标三枚（`assets/icons/`）：矢量原样内联进 `index.html`，只删掉了厂商留在 SVG 里的
   `<metadata>` 水印、把 `fill` 改成 `currentColor`，路径未动。
 
@@ -37,7 +39,7 @@
     content.js                 文案、照片清单、后端地址 apiBase
     assets/tree-gl.js          WebGL2 树运行时（由 tools/port_tree.py 生成的产物，别手改）
     assets/photos/pNN.webp     57 张照片（按需流送，显存常驻上限 24 张）
-    assets/fonts/*.woff2       三支子集字体
+    assets/fonts/*.woff2       四支子集字体
     assets/audio/changan-v2.mp3  BGM（见上面的授权说明）
     assets/icons/*.svg         上传/照片/文本三枚图标的原件（页面里是内联副本）
     robots.txt                 Disallow: / —— 这页不欢迎爬虫
