@@ -76,7 +76,7 @@ if (-not (Test-Path $pyexe)) {
         if ($any) { Write-Host ('      (your python is ' + $any.ver + ' - fine for the backend itself)') }
         Write-Host '      winget install -id PostgreSQL.PostgreSQL'
         Write-Host '      then put one line into backend\.env :'
-        Write-Host '      DATABASE_URL=postgresql://postgres:PASSWORD@127.0.0.1:5432/giftwall'
+        Write-Host '      DATABASE_URL=postgresql://postgres:PASSWORD@127.0.0.1:5432/mytree'
         Write-Host '      and run main.py from PyCharm (main.py creates the database).'
         Read-Host 'Press Enter to close'
         exit 1

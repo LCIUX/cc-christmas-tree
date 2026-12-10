@@ -53,6 +53,7 @@ ROOT = Path(__file__).resolve().parent
 FRONTEND = ROOT / "frontend"
 ENV_FILE = ROOT / "backend" / ".env"
 RUN_FILE_NAME = "run.json"
+DEV_DB = "mytree"            # 内嵌库和"帮你建库"时用的库名，和 backend/.env 保持一致
 
 # 转发时不该原样带过去的头部（逐跳头部 + 会让我们看不明白的两个）
 _STRIP_REQ = {"host", "connection", "keep-alive", "content-length", "accept-encoding",
@@ -98,7 +99,7 @@ def pgserver_hint() -> None:
     log("     B) 装一个真的 PostgreSQL，main.py 就不碰内嵌库了：")
     log('         winget install -id PostgreSQL.PostgreSQL')
     log('         然后在 backend\\.env 里写一行：')
-    log('         DATABASE_URL=postgresql://postgres:安装时设的密码@127.0.0.1:5432/giftwall')
+    log(f'         DATABASE_URL=postgresql://postgres:安装时设的密码@127.0.0.1:5432/{DEV_DB}')
     log("         （库不存在时 main.py 会自己建，不用手动跑 psql）")
     log("")
 
@@ -107,49 +108,85 @@ def ensure_database(dsn: str) -> None:
     """用别人的库时先探一次：库不存在就建一个（只建，绝不动已有的东西）。
     这样 B 路线真的只需要一行 DATABASE_URL，不必再教人用 psql。
 
-    连接走 psycopg3 的异步接口：数据层整个是 AsyncConnectionPool（backend/db/base.py），
-    不留"只有启动前这一步是同步"的例外。
+    连接用的是数据层同一套 SQLAlchemy 异步引擎（asyncpg 驱动）。
+    这里刻意不 import backend 里的东西——这一步跑在"依赖到底装没装对"被确认之前，
+    backend.core 万一有问题就会把一句有用的提示换成一段 traceback。
     """
     try:
-        import psycopg
-        from psycopg import AsyncConnection, sql
+        from sqlalchemy import text
+        from sqlalchemy.ext.asyncio import create_async_engine
     except ImportError:
         return
 
+    url = to_asyncpg_url(dsn)
+    if not url:
+        log("[db] DATABASE_URL 不是 URI 形式，main.py 不猜它想连哪个库，交给后端报错")
+        return
+
     async def run() -> None:
+        engine = create_async_engine(url, pool_size=1, max_overflow=0,
+                                     connect_args={"timeout": 5})
         try:
-            async with await AsyncConnection.connect(dsn, connect_timeout=5, autocommit=True):
-                log("[db] existing database reachable")
-                return
-        except psycopg.OperationalError as e:
+            async with engine.connect() as conn:
+                await conn.execute(text("select 1"))
+            log("[db] existing database reachable")
+            return
+        except Exception as e:
             msg = str(e)
             if "does not exist" not in msg:
-                if "authentication failed" in msg or "password" in msg.lower():
+                if "password authentication failed" in msg or "auth" in msg.lower():
                     log("[db] 用户名或密码不对：检查 backend\\.env 里的 DATABASE_URL")
                 elif "refused" in msg or "could not connect" in msg or "No such file" in msg:
-                    log("[db] 连不上 127.0.0.1:5432 —— PostgreSQL 服务大概没在跑")
+                    log("[db] 连不上那个地址 —— PostgreSQL 服务大概没在跑")
                     log("       services.msc 里找 postgresql-x64-* 启动它")
                 log(f"[db] ({msg[:140]}) —— 交给后端报错，先继续")
                 return
-        except Exception as e:
-            log(f"[db] cannot reach the database ({str(e)[:140]}) - letting the backend report it")
-            return
+        finally:
+            await engine.dispose()
 
-        target = "giftwall"
+        target = db_name(dsn)
+        engine = create_async_engine(swap_db(url, "postgres"), isolation_level="AUTOCOMMIT",
+                                     connect_args={"timeout": 8})
         try:
-            params = psycopg.conninfo.conninfo_to_dict(dsn)
-            target = params.get("dbname") or target
-            params["dbname"] = "postgres"          # 连到维护库上建那一个库
-            mk = getattr(psycopg.conninfo, "make_conninfo", None)
-            maint = mk(**params) if mk else " ".join(f"{k}={v}" for k, v in params.items() if v)
-            async with await AsyncConnection.connect(maint, connect_timeout=8, autocommit=True) as conn:
-                await conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(target)))
+            async with engine.connect() as conn:
+                # CREATE DATABASE 不能参数化；库名来自你自己的 DSN，这里只做引号转义
+                await conn.execute(text('CREATE DATABASE "{}"'.format(target.replace('"', '""'))))
             log(f"[db] created database {target!r}")
         except Exception as e:
             log(f"[db] could not create the database automatically: {str(e)[:160]}")
             log(f'     手动建一次即可： psql -U postgres -c "CREATE DATABASE {target}"')
+        finally:
+            await engine.dispose()
 
     asyncio.run(run())
+
+
+def to_asyncpg_url(dsn: str) -> str:
+    """postgresql://… → postgresql+asyncpg://…；写全了的一律尊重。
+    和 backend/core/config.py::sqlalchemy_url 同一套约定，返回空串表示"这不是 URI"。
+    """
+    dsn = (dsn or "").strip()
+    if "://" not in dsn:
+        return ""
+    scheme, rest = dsn.split("://", 1)
+    if "+" in scheme:
+        return dsn
+    if scheme not in ("postgres", "postgresql"):
+        return ""
+    return f"postgresql+asyncpg://{rest}"
+
+
+def db_name(dsn: str) -> str:
+    """DSN 里写了哪个库名就用哪个（unix socket 写法 `postgresql://user@/mytree?host=…` 也认）；
+    没写就退回默认名。绝不自己发明第三个名字。"""
+    from urllib.parse import urlsplit
+    return urlsplit(dsn).path.rsplit("/", 1)[-1] or DEV_DB
+
+
+def swap_db(url: str, name: str) -> str:
+    from urllib.parse import urlsplit, urlunsplit
+    p = urlsplit(url)
+    return urlunsplit((p.scheme, p.netloc, f"/{name}", p.query, p.fragment))
 
 
 def start_pg(args, cur: dict):
@@ -171,12 +208,12 @@ def start_pg(args, cur: dict):
     t0 = time.time()
     srv = pgserver.get_server(str(pgdir), cleanup_mode=None)
     try:                                   # 首次建库；已存在会报错，忽略即可
-        srv.psql("CREATE DATABASE giftwall")
-        log("[db] created database giftwall")
+        srv.psql(f"CREATE DATABASE {DEV_DB}")
+        log(f"[db] created database {DEV_DB}")
     except Exception:
-        log("[db] database giftwall already exists")
+        log(f"[db] database {DEV_DB} already exists")
     log(f"[db] ready in {time.time() - t0:.1f}s")
-    return srv.get_uri("giftwall"), srv
+    return srv.get_uri(DEV_DB), srv
 
 
 def ensure_env_file(cur: dict, dsn: str, token: str, data_dir: str) -> None:
@@ -474,7 +511,7 @@ def main() -> int:
     ap.add_argument("--local-only", action="store_true")
     args = ap.parse_args()
 
-    deps = ("fastapi", "uvicorn", "psycopg", "PIL")
+    deps = ("fastapi", "uvicorn", "sqlalchemy", "asyncpg", "PIL")
     for mod in deps:
         try:
             __import__(mod)

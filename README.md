@@ -4,7 +4,7 @@
 
 ```
 frontend/   纯静态的单页（零依赖、零打包）。任何静态服务器直接发这个目录就行。
-backend/    祝福墙 API（FastAPI + PostgreSQL + 全异步）。跑在自己的服务器上。
+backend/    祝福墙 API（FastAPI + SQLAlchemy 2 / asyncpg + PostgreSQL，全异步，Alembic 管表结构）。跑在自己的服务器上。
 deploy/     从本机推送到 GitHub 的脚本（不含任何凭据）。
 ```
 
@@ -63,7 +63,7 @@ python -m pytest backend/tests -q         # 需要真 PostgreSQL，见 backend/r
 
 ## 本地跑起来（前后端一起）
 
-入口是仓库根的 **`main.py`**：跑它就起内嵌 PostgreSQL 16（不用装数据库、不用 docker）+ FastAPI
+入口是仓库根的 **`main.py`**：跑它就起内嵌 PostgreSQL 16（库名 `mytree`，不用装数据库、不用 docker）+ FastAPI
 接口 + 静态站，停它就停全套。在 PyCharm 里右键 Run 即可；还没建 `.venv` 就先双击
 `dev\start.bat`（建环境、装依赖，然后跑 `main.py --open`）。
 

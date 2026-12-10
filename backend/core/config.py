@@ -26,6 +26,36 @@ def _bool(name: str, default: bool) -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def sqlalchemy_url(dsn: str) -> str:
+    """把 DATABASE_URL 变成 SQLAlchemy 认的带驱动写法。
+
+    约定是：**用户/运维写的是最普通的 libpq 串**（`postgresql://user:pw@host/db`），
+    驱动由代码决定，不要求对方知道 `+asyncpg` 这种方言前缀。
+    已经写了 `+xxx` 的一律尊重——那说明他是刻意选了别的驱动。
+
+    两种特殊情形要说清：
+      * `postgresql://user@/db?host=/var/run/postgresql`（unix socket，pgserver 就给这个）
+        改个前缀就能用，SQLAlchemy 会把 host 查询参数转给 asyncpg，实测可连；
+      * 纯 libpq 关键字串（`dbname=x user=y`，没有 ://）转不了，直接报错，
+        比让 asyncpg 抛一个"找不到主机"的谜之异常好懂得多。
+    """
+    dsn = (dsn or "").strip()
+    if not dsn:
+        return ""
+    if "://" not in dsn:
+        raise RuntimeError(
+            "DATABASE_URL 要用 URI 形式（postgresql://user:密码@主机:端口/库名），"
+            f"现在是 {dsn[:60]!r}"
+        )
+    scheme, rest = dsn.split("://", 1)
+    if "+" in scheme:                                   # 已经指定了方言，照办
+        return dsn
+    if scheme not in ("postgres", "postgresql"):
+        raise RuntimeError(f"DATABASE_URL 的协议不认识：{scheme!r}（要用 postgresql://）")
+    return f"postgresql+asyncpg://{rest}"
+
+
+
 @dataclass
 class Settings:
     # ---- 数据库 ----
