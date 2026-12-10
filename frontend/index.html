@@ -256,16 +256,17 @@ html.touch #dock .dsep{display:block}
    横图/竖图/方图都按原比例完整显示（见下面 img 的 max-* 夹取）。 */
 #u-shot{position:relative;margin:0;padding:0;border-radius:12px;overflow:hidden;
   display:none;place-items:center}
-/* 预览图右上角的红色叉叉：只在有图时出现（跟着 #u-shot.on 走，不用 JS 管显隐）。
-   它是"移除这张图"，不是"关掉弹窗"，所以做成实色红点而不是又一块玻璃——一眼读得出是删除。 */
+/* 删除叉叉钉在**那块液态玻璃的右上角**（定位基准是 .ubox，不是图片本身），
+   于是图怎么换比例它都不动。只在有预览时出现——显隐用兄弟选择器 #u-shot.on ~ #u-clear，
+   JS 不用管。它是"移除这张图"而不是"关掉弹窗"，所以做成实色红点，不再套一层玻璃。 */
 #u-clear{
-  position:absolute;top:6px;right:6px;width:24px;height:24px;display:none;place-items:center;
+  position:absolute;top:8px;right:8px;z-index:3;width:24px;height:24px;display:none;place-items:center;
   border:0;border-radius:50%;background:#e8483c;color:#fff;cursor:pointer;
   font:700 13px/1 -apple-system,"Segoe UI",sans-serif;
   box-shadow:0 2px 8px rgba(0,0,0,.55),0 0 0 1.5px rgba(255,255,255,.28);
   touch-action:auto;transition:transform .12s ease,background .12s ease
 }
-#u-shot.on #u-clear{display:grid}
+#u-shot.on ~ #u-clear{display:grid}
 #u-clear:hover{background:#ff5a4d}
 #u-clear:active{transform:scale(.88)}
 #u-shot.on{display:grid}
@@ -614,10 +615,8 @@ html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-
       <span class="gsheen"></span><span class="grim"></span>
       <p id="u-note" role="status" aria-live="polite"></p>
       <textarea id="u-body" rows="5" maxlength="300" aria-label="心里话"></textarea>
-      <div id="u-shot">
-        <img id="u-shot-img" alt="">
-        <button id="u-clear" type="button" aria-label="移除这张图">&#10005;</button>
-      </div>
+      <div id="u-shot"><img id="u-shot-img" alt=""></div>
+      <button id="u-clear" type="button" aria-label="移除这张图">&#10005;</button>
     </div>
     <div class="ufoot">
       <!-- [2026-12-10] 送出键改成和左边三个按钮、上传珠、弹窗同一块玻璃：
