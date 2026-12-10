@@ -1,11 +1,17 @@
 # 后端运行时依赖（Python 3.10+，全异步）
 # 装法：pip install -r requirements.txt
 fastapi==0.115.*
-uvicorn[standard]==0.32.*       # 单 worker 起；多 worker 用 gunicorn -k uvicorn.workers.UvicornWorker
-psycopg[binary,pool]==3.2.*     # AsyncConnectionPool；binary wheel 服务器不用编译
-pillow==11.*                    # 图片重编码 + 缩略图（CPU 密集，调用侧放 to_thread）
-aiofiles==24.*                  # 落盘不阻塞事件循环
-python-multipart==0.0.*         # FastAPI 收 multipart 表单必需
+uvicorn[standard]==0.32.*        # 单 worker 起；多 worker 用 gunicorn -k uvicorn.workers.UvicornWorker
+
+# 数据访问（2026-12-10 从 psycopg3 手写 SQL 换成 SQLAlchemy 2.0 + asyncpg）
+sqlalchemy[asyncio]==2.0.*       # AsyncEngine / AsyncSession / ORM 声明式映射
+asyncpg==0.30.*                  # PG 异步驱动；DSN 形如 postgresql+asyncpg://…
+alembic==1.14.*                  # 迁移。注意 asyncpg 一条语句一次 prepare，
+                                 # 迁移里每个 op.execute() 只能放一条命令
+
+pillow==11.*                     # 图片重编码 + 缩略图（CPU 密集，调用侧放 to_thread）
+aiofiles==24.*                   # 落盘不阻塞事件循环
+python-multipart==0.0.*          # FastAPI 收 multipart 表单必需
 
 # iPhone 直传 HEIC 才需要（可选，装了才认 .heic；不装则 HEIC 返回 415）
 # pillow-heif==0.20.*

@@ -25,7 +25,7 @@ Add Interpreter → Add Local Interpreter → Existing → 选 `.venv\Scripts\py
 | --- | --- | --- |
 | `8765` | `main.py` 里的 dev 服务器 | 发 `frontend/` 静态文件，并把 `/api/*` 转给 8080（顶替生产环境的 nginx） |
 | `8080` | uvicorn + FastAPI | 接口；Swagger 在 <http://127.0.0.1:8080/api/docs> |
-| 内嵌 | pgserver 起的 PostgreSQL 16 | 只在 127.0.0.1，数据在 `.devdb/` |
+| 内嵌 | pgserver 起的 PostgreSQL 16 | 只在 127.0.0.1，数据在 `.devdb/`，库名 `mytree` |
 
 页面用的是它上线后的默认配置 `apiBase = "/api"`（同源），所以本地没有任何只在开发机生效的
 CORS 特例——本地看到的行为就是将来 nginx 之后的行为。真要连别的后端，才在网址后面加
@@ -54,25 +54,40 @@ CORS 特例——本地看到的行为就是将来 nginx 之后的行为。真�
 - `backend/.env` —— 第一次运行自动生成（`DATABASE_URL` / `ADMIN_TOKEN` / `DATA_DIR` 等）。
   **已存在就绝不覆盖**，那是你可能自己改过的。想彻底换库就删掉它再跑，或者直接把
   `DATABASE_URL` 改成你自己的 PostgreSQL——脚本看到它已有值就不再内嵌起库。
+  写最普通的形式就够了：`postgresql://postgres:密码@127.0.0.1:5432/mytree`，
+  `+asyncpg` 由代码补（`backend/core/config.py::sqlalchemy_url`）；库不存在时 `main.py` 会自己建。
 
 ## 改代码之后
 
 - 改 `frontend/` 里的任何东西 → 浏览器刷新即可（dev 服务器一律回 `Cache-Control: no-store`，
   不会像在真机上那样吃缓存）。
 - 改后端 → 重启 `main.py`；嫌烦就加 `--reload`。
+- **改了表结构**（`backend/models/` 里加列、加索引、动约束）→ 别只重启：
+  先生成一条迁移，再让启动流程把它跑上。
+
+  ```powershell
+  .venv\Scripts\python.exe -m alembic -c backend\alembic.ini revision --autogenerate -m "加个字段"
+  .venv\Scripts\python.exe main.py --migrate
+  ```
+
+  忘了生成也不会偷偷跑掉：`pytest` 里有一条拿真库比模型 (`compare_metadata`) 的用例，
+  有差异就红。手工在 psql 里 ALTER 开发库同样会被它抓到。
 
 ## 审核（后台页面还没写，先用命令行）
 
-`backend/core/config.py` 只读**环境变量**，不会自己去解析 `.env`，所以在一个新终端里跑 CLI
-要先点号加载一次（注意开头的点和空格）：
+`backend.cli` 自己会把 `backend/.env` 读进来（**已存在的环境变量优先**，容器里 `Environment=` 才是权威），
+所以开个新终端直接敲就行，不用先加载什么：
 
 ```powershell
-. .\dev\env.ps1
 .venv\Scripts\python.exe -m backend.cli queue            # 墙上最新的（要看摘哪条）
 .venv\Scripts\python.exe -m backend.cli reject 12 --reason "广告"
 .venv\Scripts\python.exe -m backend.cli approve 12
 .venv\Scripts\python.exe -m backend.cli stats
+.venv\Scripts\python.exe -m backend.cli gc               # 没人引用的图片（只列不删，加 --apply 才删）
 ```
+
+`dev\env.ps1` 还是留着了：想亲手起 `uvicorn`（不走 `main.py`）、或者想让 PowerShell 里
+`$env:ADMIN_TOKEN` 有值好抄的时候才需要它。
 
 `ADMIN_TOKEN` 在 `main.py` 启动时那个横幅里也印了一份。想改成先审后发：把
 `backend/.env` 里的 `REQUIRE_APPROVAL` 改成 `1` 再重启——状态机一直在库里，不用改代码。
@@ -94,9 +109,11 @@ CORS 特例——本地看到的行为就是将来 nginx 之后的行为。真�
 
 **`missing module 'fastapi'`** → PyCharm 里解释器没选 `.venv`；或者依赖还没装（跑一次 `dev\start.bat`）。
 
-**pgserver 装不上 / 起不来**（个别精简版 Windows 缺 VC 运行库）→ 用你自己的 PostgreSQL：
-把 `backend/.env` 里的 `DATABASE_URL` 换成你的 DSN（如 `postgresql://用户:密码@127.0.0.1:5432/giftwall`），
-再跑 `main.py`。
+**pgserver 装不上 / 起不来**（pgserver 只有 CPython 3.9-3.12 的 64 位 wheel，所以 3.13 上
+`pip install pgserver` 会报 `from versions: none`；个别精简版 Windows 还缺 VC 运行库）
+→ 用你自己的 PostgreSQL：把 `backend/.env` 里的 `DATABASE_URL` 换成你的 DSN
+（如 `postgresql://用户:密码@127.0.0.1:5432/mytree`，`+asyncpg` 代码会自己补），再跑 `main.py`
+——库不存在时它会替你建。后端本身在 3.13 上跑没问题，只有内嵌库这一步挑版本。
 
 **`Address already in use`** → 见上面"端口还被占"，或直接换端口。
 

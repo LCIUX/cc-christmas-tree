@@ -14,6 +14,7 @@ import pytest
 
 from backend.tests import helpers
 from backend.tests.conftest import ADMIN_TOKEN, IP
+from backend.tests.dbprobe import query, query_one
 
 SHA1 = re.compile(r"^[0-9a-f]{40}$")
 
@@ -163,19 +164,14 @@ def test_删除会带上文件回收计数(client, admin, unique_ip):
 
 def test_删除后审计链还在但指向空(client, admin, unique_ip, pg_dsn):
     """外键是 on delete set null：记录删了，"谁被删过"这件事还得查得到。"""
-    import psycopg
-
     item_id = helpers.upload_text(client, text="删我也要把账留着",
                                   headers=unique_ip()).json()["data"]["id"]
     assert client.delete(f"/api/admin/submissions/{item_id}", headers=admin).status_code == 204
 
-    with psycopg.connect(pg_dsn) as conn:
-        row = conn.execute(
-            "select action, submission_id from moderation_events where note = %s",
-            (f"id={item_id}",),
-        ).fetchone()
-        gone = conn.execute("select 1 from submissions where id = %s", (item_id,)).fetchone()
-    assert gone is None
+    row = query_one(pg_dsn, "select action, submission_id from moderation_events "
+                            "where note = :note", note=f"id={item_id}")
+    gone = query(pg_dsn, "select 1 from submissions where id = :i", i=item_id)
+    assert not gone
     assert row is not None, "删除动作必须留下审计行"
     assert row[0] == "delete"
     assert row[1] is None
@@ -344,12 +340,8 @@ def test_图片口和文字口共用同一份额度(fresh_client, unique_ip):
 
 def test_全站配额用尽时谁都进不来(fresh_client, unique_ip, pg_dsn):
     """全站闸是库级事实，共享测试库里有别人攒的记录，所以先把额度算准。"""
-    import psycopg
-
-    with psycopg.connect(pg_dsn) as conn:
-        used = conn.execute(
-            "select count(*) from submissions where created_at > now() - interval '1 day'"
-        ).fetchone()[0]
+    used = query_one(pg_dsn, "select count(*) from submissions "
+                             "where created_at > now() - interval '1 day'")[0]
 
     with fresh_client(rate_global_day=used + 1, rate_ip_day=0) as c:
         assert helpers.upload_text(c, text="全站第一位", headers=unique_ip()).status_code == 201

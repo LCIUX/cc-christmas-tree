@@ -1,10 +1,33 @@
-"""图片处理结果的领域对象。"""
+"""图片相关的领域对象与表映射。"""
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import datetime
+
+from sqlalchemy import CHAR, DateTime, Integer, func
+from sqlalchemy.orm import Mapped, mapped_column
+
+from backend.models.base import Base
 
 SHA1_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+class MediaObjectRow(Base):
+    """media_objects：磁盘对象的引用计数。
+
+    主键就是内容的 sha1——文件名 = 内容哈希，所以 URL 天然不可变。
+    只有 refcount 归零**且**没有任何提交还指着它，文件才允许被删（见 crud/media.py）。
+    """
+
+    __tablename__ = "media_objects"
+
+    sha1: Mapped[str] = mapped_column(CHAR(40), primary_key=True)
+    bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    refcount: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=False,
+                                                        server_default=func.now())
+
 
 
 def is_sha1(value: object) -> bool:

@@ -11,10 +11,10 @@ from __future__ import annotations
 
 import logging
 
-import psycopg
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from backend import __version__
@@ -66,20 +66,38 @@ def register(app: FastAPI) -> None:
             headers=BASE_HEADERS,
         )
 
-    @app.exception_handler(psycopg.errors.UniqueViolation)
-    async def _unique(request: Request, exc: Exception) -> JSONResponse:
-        # 两个人同时传同一张图时，service 里的查重会双双放行，库里的唯一索引才是最后那道闸
-        logger.info("撞唯一索引：%s", exc)
-        return JSONResponse(status_code=409,
-                           content=errors.DuplicateImage("这张图已经在墙上了").to_payload(),
-                           headers=BASE_HEADERS)
+    @app.exception_handler(IntegrityError)
+    async def _integrity(request: Request, exc: IntegrityError) -> JSONResponse:
+        # SQLSTATE 才是稳定的判据：异常类名会随驱动变（psycopg 时代是 UniqueViolation，
+        # asyncpg 是 asyncpg.exceptions.UniqueViolationError，包在 exc.orig 里）。
+        state = getattr(getattr(exc, "orig", None), "sqlstate", None)
+        if state == "23505":                      # unique_violation
+            # 两个人同时传同一张图时，service 里的查重会双双放行，库里的唯一索引才是最后那道闸
+            logger.info("撞唯一索引：%s", exc.orig)
+            return JSONResponse(status_code=409,
+                                content=errors.DuplicateImage("这张图已经在墙上了").to_payload(),
+                                headers=BASE_HEADERS)
+        if state in ("23514", "23502", "23503"):  # check / not_null / foreign_key
+            # 这三个都是**我们的代码**发了库里不允许的东西（'unpublish' 那一次就是 check），
+            # 是 bug 不是故障：报 500，别用 503 骗调用方"过一会儿再试"。
+            # 顺带记住编号：23502 才是 not_null，23503 是外键——抄错一位就会把 NOT NULL
+            # 违反归到"稍后再试"那一档，正好违背这段注释自己的原则。
+            logger.exception("约束被违反 sqlstate=%s", state)
+            return JSONResponse(status_code=500,
+                                content={"error": {"code": "internal_error",
+                                                   "message": "服务器内部错误"}},
+                                headers=BASE_HEADERS)
+        logger.exception("数据库完整性错误 sqlstate=%s", state)
+        return JSONResponse(status_code=503,
+                            content=errors.ServiceUnavailable("服务暂时不可用，请稍后再试").to_payload(),
+                            headers=BASE_HEADERS)
 
-    @app.exception_handler(psycopg.Error)
-    async def _db_error(request: Request, exc: psycopg.Error) -> JSONResponse:
+    @app.exception_handler(DBAPIError)
+    async def _db_error(request: Request, exc: DBAPIError) -> JSONResponse:
         logger.exception("数据库出错")
         return JSONResponse(status_code=503,
-                           content=errors.ServiceUnavailable("服务暂时不可用，请稍后再试").to_payload(),
-                           headers=BASE_HEADERS)
+                            content=errors.ServiceUnavailable("服务暂时不可用，请稍后再试").to_payload(),
+                            headers=BASE_HEADERS)
 
     @app.exception_handler(Exception)
     async def _unhandled(request: Request, exc: Exception) -> JSONResponse:

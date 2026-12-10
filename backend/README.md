@@ -12,13 +12,26 @@
 ```
 api/        HTTP 形状：路由 / 依赖注入 / 异常翻译      ← 只有这层碰 Request
 services/   业务编排：校验、配额、落盘与回滚、审核状态机
-crud/       唯一允许写 SQL 的地方，返回 models
-db/         连接池 + 迁移执行器，不认识业务表
-models/     行数据的类型化视图 + 状态枚举（没有 ORM）
+crud/       唯一允许出现 SQLAlchemy 实体（*Row）的地方，对外一律返回 models 的视图
+db/         异步引擎与会话封装 + Alembic 迁移执行器，不认识业务表
+models/     SQLAlchemy 声明式映射（表结构＝代码）+ 行数据的类型化视图 + 状态枚举
+alembic/    迁移脚本（versions/*.py）。结构变了就 `alembic revision`，别手工 ALTER 库
 schemas/    对外契约（pydantic 请求/响应模型）＝ OpenAPI 文档
 utils/      纯工具：图片流水线、磁盘、文本清洗
 core/       配置 / 错误 / 安全 —— 谁都能依赖，它谁都不依赖
 ```
+
+数据这一路的分工值得说白一点，因为它是 2026-12-10 从"手写 SQL + psycopg3"换过来的：
+**表结构只有一份事实来源，就是 `models/`**。`alembic/versions/` 里的第一版是从原来那条
+`.sql` 一字不改平移的（字段、约束名、部分唯一索引、触发器都在），此后新增结构一律
+`alembic revision`。`test_layers.py` 会拿真库跑一次 `compare_metadata`（开着 `compare_type`
+和 `compare_server_default`），模型和库对不上就直接红——这条比原来"正则扫 .sql 文件"硬得多，
+因为它连"有人手工 ALTER 过线上库"都抓得到。
+它也有比不出来的东西，别当免死金牌用：**索引的 WHERE 条件、触发器、函数、权限**都不在
+autogenerate 的射程里。所以"同一张图只能占一次、下架后释放"这条真正活在部分索引条件里的规则，
+另有一条直接读 `pg_get_indexdef` 的断言盯着（`test_图片去重的部分索引条件还在`）。
+路由层和业务层拿到的一直是 `Submission` 这种 dataclass 视图，不是 ORM 行对象，
+所以 `source_ip` 不会因为谁顺手 `jsonable_encoder(row)` 而漏出去。
 
 ## 2. 跑起来
 
@@ -28,12 +41,16 @@ python3 -m venv .venv && . .venv/bin/activate
 pip install -r backend/requirements.txt
 
 cp backend/.env.example backend/.env      # 填 DATABASE_URL 和 ADMIN_TOKEN
-set -a; . backend/.env; set +a
 
 python -m backend.cli check               # 配置自检，不连库
-python -m backend.cli migrate             # 建表
+python -m backend.cli migrate             # 建表（跑 Alembic 到 head）
 python -m backend.cli serve --port 8080   # 开发用；生产见第 5 节
 ```
+
+`backend/.env` 由 cli 自己读（已有的环境变量优先，容器里 `Environment=` 才是权威），
+所以不必再 `set -a; . backend/.env`。`main.py` 那条路是它把配置注入 uvicorn 子进程，也不依赖 shell。
+`DATABASE_URL` 写最普通的 `postgresql://用户:密码@主机:5432/mytree` 就行，
+代码会补成 `postgresql+asyncpg://…`。
 
 文档：<http://127.0.0.1:8080/api/docs>。
 
@@ -41,7 +58,7 @@ python -m backend.cli serve --port 8080   # 开发用；生产见第 5 节
 
 ```bash
 pip install -r backend/requirements-dev.txt
-python -m pytest backend/tests -q          # 46 条；没装 pgserver 就设 TEST_DATABASE_URL
+python -m pytest backend/tests -q          # 71 条；没装 pgserver 就设 TEST_DATABASE_URL
 ```
 
 ## 3. 接口
@@ -129,19 +146,50 @@ Starlette 对"路径打错"默认回 `{"detail": "Not Found"}`，跟文档承诺
 "只有边角情况不一样"是最难查的那类不一致——单测全绿，真机上前端一解析就崩。
 
 **没排队时 `queue` 是 null，不是 `pending: 0`。** 给 0 会让前端以为"在排队、队首就是我"。
-同理 `source_ip` 出后台用 `host()` 而不是 `inet::text`——后者会带 `/32` 后缀，难看还要前端再剥。
+同理 `source_ip` 出后台是纯地址串，不带 `/32`：asyncpg 把 `inet` 直接解成 `ipaddress` 对象，
+`models/base.py::ip_to_text` 负责收成人看得懂的形式（手写 SQL 时代靠 `host(source_ip)`，
+因为 `inet::text` 会带回掩码——坑换了形状，还在）。
 
 **`approved_at` 只记第一次上架。** 下架再上架，墙上这条的日期不该跳到今天。
 这句听着像废话，但 SQL 里 `case when ... then ... end` 少写一个 `else approved_at`
 就等于每次下架把它擦成 NULL——是真机跑出来才发现的，测试里补了回归。
+换到 SQLAlchemy 之后写成 `case((cond, coalesce(approved_at, now())), else_=SubmissionRow.approved_at)`，
+那个 `else_` 和当初少写的那一句是同一件事。
+
+**asyncpg 的三条脾气**（换驱动那天踩齐的，写在这儿省得下一个人再踩）：
+
+1. **一条语句一次 prepare**。`op.execute("CREATE FUNCTION …; CREATE TRIGGER …;")` 会直接报
+   `cannot insert multiple commands into a prepared statement`，所以迁移里每个 `op.execute()`
+   只放一条命令（`0001_initial.py` 里那两段就是这么拆开的）。
+2. **`:参数::类型` 的写法不认**，`::` 会被当成占位符的一部分。要转型一律
+   `cast(:secs as double precision)`——`crud/counters.py` 里那两处是这个原因。
+3. **`inet` 读出来是 `ipaddress.*` 对象**，不是字符串。别在 crud 之外的地方假设它是 str，
+   所以转换只放在 `Submission.from_row` 一处。
+
+**判约束冲突看 SQLSTATE，不看异常类名。** `23505` 是唯一键撞了（→ 409 duplicate_image），
+`23514` / `23503` 是 check / 外键——那是我们自己的 bug，不该伪装成"数据库暂时不可用"的 503，
+所以 `api/handlers.py` 把后两者归 500。异常类名会随驱动变（psycopg 时代叫 `UniqueViolation`），
+SQLSTATE 是 PG 说的事实。
+
+**check 约束的名字不加表名前缀**（`models/base.py` 的命名约定里 `"ck": "%(constraint_name)s"`）。
+看起来只是审美问题，实际上是：`test_layers` 拿 `pg_get_constraintdef` 按字面量查那三条约束，
+Alembic 又共享同一张命名表，前缀一加上名字就变成 `ck_submissions_submissions_status_chk`，
+测试会报"库里没有 submissions_status_chk"，而库其实好着。
+
+**`alembic/env.py` 里那句 `fileConfig(..., disable_existing_loggers=False)` 不能删。**
+Python 的 `fileConfig` 默认 `disable_existing_loggers=True`，而 `AUTO_MIGRATE=1` 时这段是在
+**应用进程里**跑的：启动跑完一次迁移，`uvicorn.access` 和 `giftwall.api` 就被整片禁用。
+现象特别误导——dev 代理自己打的 `[api ]` 那几行还在，接口却再也不记任何访问日志。
 
 ## 5. 上线（nginx 发静态 + 反代 /api）
 
 见 `nginx.example.conf`。步骤：
 
-1. 建库建角色，把 DSN 写进 `/etc/giftwall/giftwall.env`（`chmod 600`）；
+1. 建库建角色（本地那套默认库名 `mytree`，线上随你），把 DSN 写进 `/etc/giftwall/giftwall.env`
+   （`chmod 600`）。DSN 写 `postgresql://用户:密码@主机:5432/库名` 就行，`+asyncpg` 由代码补；
 2. `pip install -r backend/requirements.txt`（想要 iPhone 直传 HEIC 再加 `pillow-heif`）；
-3. `python -m backend.cli migrate`（`AUTO_MIGRATE=1` 时启动也会自动补）；
+3. `python -m backend.cli migrate`（`AUTO_MIGRATE=1` 时启动也会自动补到 Alembic 的 head；
+   回滚靠**新建一条往前走的迁移**，不改历史，也不指着 `alembic downgrade`）；
 4. systemd 起 `uvicorn backend.main:app --uds /run/giftwall/giftwall.sock --workers 1`
    （多 worker 用 `gunicorn -k uvicorn.workers.UvicornWorker`，worker 数 = CPU 核数，
    连接池 `POOL_MAX_SIZE × worker 数` 要小于 PG 的 `max_connections`）；
