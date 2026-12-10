@@ -219,19 +219,20 @@ html.touch #dock .dsep{display:block}
    宽度史（都是用户点出来的数）：216 → 205（2026-12-10）→ 200（同日）。**宽度到此为止**，
    用户 2026-12-11 明确说"x 轴的长度刚刚好不要改动"，之后只让动高度。
    200px 下的实测（390×844 / DPR3，outputs/verify_menu.py）：
-     菜单屏 200×159 —— 两个图标按钮 88×140 并排（左 l=7、右 l=105），图标盒子仍是 46px；
+     菜单屏 200×44 —— 两颗按钮各 100×44 并排（左 l=0、右 l=100），图标盒子仍是 46px；
      表单屏（文字档）286 → 291，多的 5px 全在提示行（14px/1.5 替掉 13px/1.4），
      那是"字体搬到这一屏"带来的，用户明确说字体保持不变；
      `.ubox` 174×132、送出键右距 10px，两屏都零横向溢出（scrollWidth == clientWidth）。
-   菜单屏历史高度：159（两行带文案）→ 97（图标并排、上下 16px）→ **159（同日改回）**。
-   用户看完说"把高度改回去吧"，所以面板恢复原来那副 5:4 的比例：两格按钮各自 88×140、
-   上下内边距 47px，整屏高度和改版前**分毫不差**（变的只有"没有文字"和"左右排"）。
-   圆角也从 18 提到 **22**，与 #dock、#upl 同一档（他说"玻璃的圆润要和原本其他三个按钮一致"）；
-   里面的 `.ubox` 留 16 = 22 − 7px 内缩，同心关系不破坏。 */
+   菜单屏历史高度：159（两行带文案）→ 97（图标并排）→ 159（我理解错了一次）→
+   **44（终态）**。用户原话："我是让你把高度弄低，不然就跟上面的按钮一样保持一样的高度，
+   一样的布局好吧，一样的两边圆弧。而不是弄得更高了"。所以这一屏现在就是 #dock 的兄弟：
+   同高 44、两端整圆（radius = 高/2 = 22）、图标左右并排。
+   内缩从 `#upanel` 挪到 `#uform`（`9px 11px 11px` 与原来 7+2 / 7+4 逐位相等），
+   于是表单屏的 `.ubox` 还是 174 宽、一个像素没动——只有菜单那一屏变成了胶囊。 */
 #upanel{
   position:absolute;top:calc(100% + 10px);right:0;z-index:8;
   width:200px;max-height:calc(100dvh - 92px);overflow-y:auto;
-  border-radius:22px;padding:7px;color:var(--ink);
+  border-radius:22px;padding:0;color:var(--ink);
   transform-origin:top right;-webkit-overflow-scrolling:touch;touch-action:auto;
   opacity:0;visibility:hidden;transform:translateY(-8px) scale(.94);
   transition:opacity .22s ease,transform .26s cubic-bezier(.22,1.1,.36,1),visibility 0s linear .26s
@@ -242,14 +243,17 @@ html.touch #dock .dsep{display:block}
 }
 /* 弹窗里的文字靠 .tshadow（§12.3 那套可读性手段）而不是加深玻璃底色：
    底色一改就和左边三个按钮不同源了。真嫌亮就再加一层 scrim，别动 .glass。 */
-/* [2026-12-11] 菜单这一屏只剩图标了。用户原话："只想要保留这个相机图标按钮和聊天图标按钮的，
-   这两个排版布局为左右，现有的宽度很好也就是x轴方向的长度刚刚好不要改动，只改动高度"；
-   看过之后又要"把高度改回去"。终态 = **左右两格 + 面板高度与改版前完全一致（159）**，
-   于是每格按钮吃满 88×140（上下各 47px），宽度一个像素没动（186 = 88 + 10 + 88）。
-   文案整条搬进点进去那一屏，东方大楷也跟着搬过去（见下面 .uhead b 那段）。 */
-#umenu{display:flex;gap:10px;padding:2px 0 3px}
+/* [2026-12-11] 菜单这一屏只剩图标，并且做成**和 #dock 同一形态的胶囊**。用户原话：
+   "我是让你把高度弄低，不然就跟上面的按钮一样保持一样的高度，一样的布局好吧，
+   一样的两边圆弧。而不是弄得更高了"。于是：面板 200×44、两端整圆（radius = 44/2 = 22）、
+   两颗按钮左右并排各 100×44（点哪半区就是哪个，触控面积反而比原来的整行大）。
+   图标盒子**保持 46px 不改小**：zhaopian/wenben 的墨迹只占画布中部 51%×42%，
+   46 摆在 44 的行里上下各溢出 1px 全是空白，`.urow{overflow:hidden}` 裁掉也看不见——
+   "和上面同高"与"图标别变小"两个要求就同时成立了。 */
+#umenu{display:flex;gap:0}
 .urow{
-  flex:1;display:flex;align-items:center;justify-content:center;padding:47px 0;border-radius:16px;
+  flex:1;height:44px;overflow:hidden;
+  display:flex;align-items:center;justify-content:center;border-radius:22px;
   color:#fff;cursor:pointer;
   /* background = 按压高亮；opacity/transform = 进场，延迟走 --d，
      写成一条 transition 而不是两条，是因为 transition 是简写、后一条会整条覆盖前一条 */
@@ -278,7 +282,9 @@ html.touch #dock .dsep{display:block}
 #upanel .uhead b{
   text-shadow:0 1px 2px rgba(0,0,0,.85),0 0 9px rgba(6,8,15,.92),0 0 22px rgba(6,8,15,.7)
 }
-#uform{display:none;padding:2px 4px 4px}
+/* 面板自己的 padding 挪到这里来了（菜单那一屏要顶到胶囊两端，不能有内缩）。
+   9/11/11 = 原来 `#upanel` 的 7px 加上这里的 2/4/4，逐位相等 → 表单屏一个像素没变。 */
+#uform{display:none;padding:9px 11px 11px}
 #uform.on{display:block}
 .uhead{display:flex;align-items:center;gap:8px;padding:4px 6px 8px;color:#fff}
 /* 表单屏的三处文案（标题 / 送出 / 框内提示）用东方大楷 XMasKai——就是原来菜单那两行字
