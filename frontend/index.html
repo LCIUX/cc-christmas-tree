@@ -208,7 +208,7 @@ html.touch #dock .dsep{display:block}
    transform 只缩到 .94，形变期间位移图与盒子的失配肉眼不可见。 */
 #upanel{
   position:absolute;top:calc(100% + 10px);right:0;z-index:8;
-  width:216px;max-height:calc(100dvh - 92px);overflow-y:auto;
+  width:205px;max-height:calc(100dvh - 92px);overflow-y:auto;
   border-radius:18px;padding:7px;color:var(--ink);
   transform-origin:top right;-webkit-overflow-scrolling:touch;touch-action:auto;
   opacity:0;visibility:hidden;transform:translateY(-8px) scale(.94);
@@ -232,12 +232,14 @@ html.touch #dock .dsep{display:block}
 .urow .icon,.uhead .icon{width:46px;height:46px;flex:0 0 auto;color:#fff;pointer-events:none}
 .urow .lab{display:flex;flex-direction:column;gap:2px;min-width:0}
 .urow .lab b{font-weight:600;font-size:15px;letter-spacing:.02em;white-space:nowrap}
+/* SplitText 拆出来的每个字。inline-block 是必须的：inline 元素不可变换，translate/transform 会没反应。 */
+.urow .lab b .sc{display:inline-block;will-change:transform,opacity}
 .usep{
   display:block;height:1px;margin:6px 4px;pointer-events:none;
   background:linear-gradient(90deg,transparent,rgba(255,255,255,.24) 22%,rgba(255,255,255,.24) 78%,transparent)
 }
 /* 位移图的"边缘"是按 min(宽,高)×7% 算的：44px 的小珠上只有 3px 参与折射，
-   250×147 的弹窗上摊到整块（实测 edge≈5px），字底下那颗亮星会被折成彩色条纹。
+   205×~160 的弹窗上摊到整块（实测 edge≈5px），字底下那颗亮星会被折成彩色条纹。
    材质一行不改（用户要求同一套玻璃），按 §12.3 的老办法只把文字阴影加重一档。 */
 #upanel .urow b,#upanel .uhead b{
   text-shadow:0 1px 2px rgba(0,0,0,.85),0 0 9px rgba(6,8,15,.92),0 0 22px rgba(6,8,15,.7)
@@ -1825,6 +1827,97 @@ document.addEventListener('fullscreenchange', ()=>{
 })();
 
 /* ===========================================================================
+   [v2.86] SplitText —— React Bits 那个组件的**纯 vanilla 移植**。
+   组件本体依赖 React + gsap + @gsap/react，这个页面是零依赖单文件，
+   所以只把它真正在做的三件事搬过来，参数照用户给的那份用法示例：
+     splitType=chars、effect=rise（from {opacity:0,y:40} → to {opacity:1,y:0}）、
+     duration=1.25s、delay=50ms/字、staggerFrom=start、trigger=view（这里是"弹窗打开时"）、
+     hoverEffect=lift（弹簧跟随指针，STIFFNESS 180 / DAMPING 19 / radius=1.15em / lift=0.2em）。
+   power3.out ≈ cubic-bezier(.215,.61,.355,1)。
+   指针那一路用独立的 `translate` 属性写位移，和进场的 `transform` 互不打架——
+   这也是组件里用 node.style.translate 而不是 transform 的原因。
+   prefers-reduced-motion：直接给终态，不演（§12.4）。
+   =========================================================================== */
+const SplitText = (function(){
+  const DUR = 1.25, STAG = 0.05, EASE = 'cubic-bezier(.215,.61,.355,1)';
+  const STIFF = 180, DAMP = 19;
+
+  function chars(b){
+    if (b.__chars) return b.__chars;
+    const txt = b.textContent, out = [];
+    b.textContent = '';
+    for (const ch of Array.from(txt)){
+      const el = document.createElement('span');
+      el.className = 'sc';
+      el.textContent = ch === ' ' ? String.fromCharCode(160) : ch;
+      b.appendChild(el); out.push(el);
+    }
+    b.__chars = out;
+    return out;
+  }
+
+  function reveal(b){
+    const cs = chars(b);
+    if (reduce){
+      cs.forEach(el => { el.style.transition = 'none'; el.style.opacity = ''; el.style.transform = ''; });
+      return;
+    }
+    cs.forEach(el => { el.style.transition = 'none'; el.style.opacity = '0'; el.style.transform = 'translateY(40px)'; });
+    void b.offsetWidth;                       // 不强制回流，from/to 会被合并成一次，等于没动画
+    cs.forEach((el, i) => {
+      const d = (i * STAG).toFixed(2) + 's';
+      el.style.transition = 'opacity ' + DUR + 's ' + EASE + ' ' + d + ', transform ' + DUR + 's ' + EASE + ' ' + d;
+      el.style.opacity = '1';
+      el.style.transform = 'translateY(0)';
+    });
+    clearTimeout(b.__t);
+    b.__t = setTimeout(() => cs.forEach(el => { el.style.transition = ''; el.style.willChange = 'auto'; }),
+                       (DUR + cs.length * STAG) * 1000 + 120);
+  }
+
+  function lift(row, b){
+    if (reduce) return;
+    const cs = chars(b);
+    const st = { p:{ x:0, y:0, in:false }, sp: cs.map(() => ({ y:0, v:0 })), ctr:null, raf:0, last:0 };
+    const em = () => parseFloat(getComputedStyle(b).fontSize) || 15;
+    function measure(){
+      const box = b.getBoundingClientRect();
+      st.ctr = cs.map((el, i) => {
+        const r = el.getBoundingClientRect();
+        return { x: r.left + r.width/2 - box.left, y: r.top + r.height/2 - box.top - (st.sp[i].y || 0) };
+      });
+    }
+    function tick(now){
+      st.raf = 0;
+      const dt = Math.min(0.032, Math.max(0.001, (now - st.last) / 1000)); st.last = now;
+      const e = em(), radius = e * 1.15, amt = e * 0.2;
+      let moving = false;
+      cs.forEach((el, i) => {
+        const sp = st.sp[i], o = st.ctr && st.ctr[i];
+        let target = 0;
+        if (o && st.p.in){
+          const dx = (o.x - st.p.x) / radius, dy = (o.y - st.p.y) / (radius * 1.4);
+          target = -amt * Math.exp(-(dx*dx + dy*dy) * 0.5);
+        }
+        sp.v += (STIFF * (target - sp.y) - DAMP * sp.v) * dt;
+        sp.y += sp.v * dt;
+        if (Math.abs(target - sp.y) < 0.02 && Math.abs(sp.v) < 0.05){ sp.y = target; sp.v = 0; }
+        else moving = true;
+        el.style.translate = Math.abs(sp.y) > 0.01 ? ('0 ' + sp.y.toFixed(2) + 'px') : '';
+      });
+      if (moving) st.raf = requestAnimationFrame(tick);
+    }
+    function wake(){ if (!st.raf){ st.last = performance.now(); st.raf = requestAnimationFrame(tick); } }
+    function locate(ev){ const box = b.getBoundingClientRect(); st.p.x = ev.clientX - box.left; st.p.y = ev.clientY - box.top; }
+    row.addEventListener('pointerenter', (ev) => { locate(ev); st.p.in = true; measure(); wake(); });
+    row.addEventListener('pointermove',  (ev) => { locate(ev); st.p.in = true; if (!st.ctr) measure(); wake(); });
+    row.addEventListener('pointerleave', () => { st.p.in = false; wake(); });
+  }
+
+  return { reveal, lift };
+})();
+
+/* ===========================================================================
    [v2.9] 文字态照片墙（主体在右 3/5，左边越界进文字区）：原生移植 React Bits DriftWall
    - 多列竖直漂移，相邻列反向；透视倾斜 + 指针视差；悬停列暂停、该块浮起去暗；
    - 边缘用遮罩溶进星云；照片 URL 与 GL 共用 purl（?v=）缓存，不重复下载；
@@ -2214,6 +2307,9 @@ requestAnimationFrame(loop);
   const note = $('u-note');
   const fileEl = $('ufile'), send = $('u-send'), sendTxt = $('u-send-t'), back = $('u-back');
   const API = (Q.get('api') || X.apiBase || '/api').replace(/\/+$/, '');
+  const photoLab = $('u-photo').querySelector('.lab b'), textLab = $('u-text').querySelector('.lab b');
+  SplitText.lift($('u-photo'), photoLab);      // hoverEffect=lift：指针靠近时字被托起来
+  SplitText.lift($('u-text'), textLab);
 
   let kind = null, picked = null, busy = false, limits = null, shotUrl = '';
   bodyEl.addEventListener('input', () => { if (note.textContent) say(''); });   // 手一动，提示就让位给字
@@ -2249,6 +2345,8 @@ requestAnimationFrame(loop);
     panel.classList.add('open'); upl.classList.add('open');
     upl.setAttribute('aria-expanded', 'true');
     showMenu();
+    /* 菜单两行逐字进场（SplitText 的 rise）：弹窗每次打开都重演一次 */
+    SplitText.reveal(photoLab); SplitText.reveal(textLab);
     if (window.glassSync) window.glassSync(panel);   // 动画开始前按当前尺寸把位移图坐实
     readLimits();
   }
