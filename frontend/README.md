@@ -65,6 +65,46 @@
   老 CHECKLIST 里"抄 `__dbg` 看 `bad` 是否为 0"那条取证口径作废。
 - 要找回旧实现：`git show 7069cf9:frontend/index.html`。
 
+## 手机端点开上传弹窗会卡，这一版做了四件事
+
+先说结论：**卡的不是那棵树**。手机档 GL 的渲染缓冲被压到 `dpr ≤ 1.2`、长边 ≤ 960（`tree-gl.js:1750`），
+390×844 的屏上只有约 443×960，比屏幕原生像素少五倍多，跑分好的手机画它毫不费力。
+贵的是盖在它上面的**液态玻璃**：`backdrop-filter` 的语义是"把身后已经画好的画面当纹理再采样一遍"，
+而身后那张 canvas 每帧都在动——Skia 缓存一条滤镜结果的键里带着源内容版本号，版本一变整条
+3×`feDisplacementMap` 链就得从头重算，**一次缓存都命中不了**。手机 GPU 全是 tile-based，
+"采样已渲染内容"意味着把 tile memory resolve 回主存再读回来，每层一次、每帧一次。
+所以这吃的是**内存带宽**，不是 ALU——CPU 跑分高买不到带宽。桌面独显带宽是手机的十几倍又不是 TBDR，
+同一段 CSS 在电脑上几乎免费，这就是"电脑不卡手机卡"。
+
+沙箱受控实测（同一套三层嵌套链，6 秒烧掉的 CPU 核秒，两轮取小）：
+背景静止 ×0.49 · 背景每帧变 ×1.43 · 每帧还重写位移图 **×3.91**；iOS 那套 `blur(12px)` 磨砂兜底
+实测 ×1.45，**不比 SVG 链便宜**，别指望换个内核就没事。
+
+| # | 改动 | 位置 | 作用 |
+| --- | --- | --- | --- |
+| 1 | 同尺寸不再重建位移图 + ResizeObserver 合帧 | `glassButtons()` 的 `sync()` | 位移图是 `mapFor()` 现拼的、带 `Math.random()` id，每次写 `href` = 重新解码一张 SVG 并 purge 掉旧滤镜的整批缓存 |
+| 2 | 弹窗打开时画面压到 ~12fps，并暂停 `#corner` 流光 | `setUiCalm()` / `loop()` | 让 backdrop 大部分帧不变，玻璃才有缓存可命中；`cornerSheen` 动的是 `background-position`（非可合成属性）且正好压在面板身后 |
+| 3 | 手机档内层玻璃不再各挂一份 `backdrop-filter` | `DEEP = !COARSE` + `.glass.gflat` | 一个 `backdrop-filter` 就是一个 backdrop root，嵌套时子层用不上父层算好的快照（见 MDN backdrop root 定义），层数直接乘代价 |
+| 4 | 选图预览降到长边 ≤1200 | `fileEl` 的 change | 手机原图解码位图约 40MB，而这张预览嵌在玻璃里每帧重采样；**上传仍然发原文件**，只换显示源，`createImageBitmap` 不支持就退回原图 |
+
+只有 `pointer:coarse` 才触发 2、3，桌面材质一帧没少。要回滚：2 删 `setUiCalm` 两行调用、
+3 把 `DEEP` 写死 `true`、4 把那段 `createImageBitmap` 删掉即可。
+
+沙箱能证明的到这儿为止：**1 已实测**（同尺寸 6 次调用重写 0 次、真改高度重写 1 次），
+2、3 的**收益**量不出来——headless 用 swiftshader 软件光栅，场景自己就只剩 ~8fps，
+12fps 的天花板根本没碰到；而且 `rAF` 帧间隔只反映主线程，backdrop-filter 的账记在光栅线程上
+（我第一版整页实验九组数全是 16.7ms 满帧，就是这么废的）。所以 2、3 是按机制下的药，
+**真机验证得在他的手机上做**：Android `chrome://inspect` / iPhone Safari Web Inspector，
+弹窗打开后 Console 里跑
+`document.querySelectorAll('.glass[data-gf]').forEach(e=>e.style.backdropFilter='none')`
+——立刻顺滑就是玻璃定罪；再单跑
+`document.querySelectorAll('.ubox,.usend').forEach(e=>e.style.backdropFilter='none')`
+判断"嵌套层数"占多少；跑 `corner.style.animationPlayState='paused'` 验证第二个必变源。
+
+一个仍未证实的推断，记在这里免得被当成事实：`feDisplacementMap` / `feImage` 在 Chrome 的
+GPU 光栅里是否属于"不支持 → 该 tile 退回 CPU"，**没有权威清单可引**（Skia 头文件里没有这类标注）。
+能站住的只有"每帧重算"这条，退不退 CPU 需要真机 trace 定案。
+
 ## 缓存号这条线别断
 
 `index.html` 里 `<script src="content.js?v=…">` 与 `content.js` 里的 `assetVersion`
