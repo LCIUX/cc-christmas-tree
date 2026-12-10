@@ -232,7 +232,7 @@ html.touch #dock .dsep{display:block}
 .urow .icon,.uhead .icon{width:46px;height:46px;flex:0 0 auto;color:#fff;pointer-events:none}
 .urow .lab{display:flex;flex-direction:column;gap:2px;min-width:0}
 .urow .lab b{font-weight:600;font-size:15px;letter-spacing:.02em;white-space:nowrap}
-/* SplitText 拆出来的每个字。inline-block 是必须的：inline 元素不可变换，translate/transform 会没反应。 */
+/* SplitText 拆出来的每个字。inline-block 是必须的：inline 元素不可变换，transform 会没反应。 */
 .urow .lab b .sc{display:inline-block;will-change:transform,opacity}
 .usep{
   display:block;height:1px;margin:6px 4px;pointer-events:none;
@@ -1827,20 +1827,20 @@ document.addEventListener('fullscreenchange', ()=>{
 })();
 
 /* ===========================================================================
-   [v2.86] SplitText —— React Bits 那个组件的**纯 vanilla 移植**。
-   组件本体依赖 React + gsap + @gsap/react，这个页面是零依赖单文件，
-   所以只把它真正在做的三件事搬过来，参数照用户给的那份用法示例：
+   [v2.86] SplitText —— React Bits 那个组件的纯 vanilla 移植，**只取出场那一段**。
+   组件本体依赖 React + gsap + @gsap/react，这个页面是零依赖单文件，所以只把它真正在做的
+   事搬过来，参数照用户给的那份用法示例：
      splitType=chars、effect=rise（from {opacity:0,y:40} → to {opacity:1,y:0}）、
-     duration=1.25s、delay=50ms/字、staggerFrom=start、trigger=view（这里是"弹窗打开时"）、
-     hoverEffect=lift（弹簧跟随指针，STIFFNESS 180 / DAMPING 19 / radius=1.15em / lift=0.2em）。
+     duration=1.25s、delay=50ms/字、staggerFrom=start、trigger=view（这里是"弹窗打开时"）。
    power3.out ≈ cubic-bezier(.215,.61,.355,1)。
-   指针那一路用独立的 `translate` 属性写位移，和进场的 `transform` 互不打架——
-   这也是组件里用 node.style.translate 而不是 transform 的原因。
+   组件里的 hoverEffect=lift（指针靠近把字托起的弹簧，还要每帧 rAF）**没有搬**：
+   用户 2026-12-10 说"只要出场动画，出场动画结束之后不要有鼠标悬浮的动画效果"。
+   于是这里只剩一次 CSS 过渡，落定后连 will-change 也一起清掉，页面上没有常驻的动画循环。
+   prefers-reduced-motion：直接给终态，不演（§12.4）。
    prefers-reduced-motion：直接给终态，不演（§12.4）。
    =========================================================================== */
 const SplitText = (function(){
   const DUR = 1.25, STAG = 0.05, EASE = 'cubic-bezier(.215,.61,.355,1)';
-  const STIFF = 180, DAMP = 19;
 
   function chars(b){
     if (b.__chars) return b.__chars;
@@ -1875,46 +1875,7 @@ const SplitText = (function(){
                        (DUR + cs.length * STAG) * 1000 + 120);
   }
 
-  function lift(row, b){
-    if (reduce) return;
-    const cs = chars(b);
-    const st = { p:{ x:0, y:0, in:false }, sp: cs.map(() => ({ y:0, v:0 })), ctr:null, raf:0, last:0 };
-    const em = () => parseFloat(getComputedStyle(b).fontSize) || 15;
-    function measure(){
-      const box = b.getBoundingClientRect();
-      st.ctr = cs.map((el, i) => {
-        const r = el.getBoundingClientRect();
-        return { x: r.left + r.width/2 - box.left, y: r.top + r.height/2 - box.top - (st.sp[i].y || 0) };
-      });
-    }
-    function tick(now){
-      st.raf = 0;
-      const dt = Math.min(0.032, Math.max(0.001, (now - st.last) / 1000)); st.last = now;
-      const e = em(), radius = e * 1.15, amt = e * 0.2;
-      let moving = false;
-      cs.forEach((el, i) => {
-        const sp = st.sp[i], o = st.ctr && st.ctr[i];
-        let target = 0;
-        if (o && st.p.in){
-          const dx = (o.x - st.p.x) / radius, dy = (o.y - st.p.y) / (radius * 1.4);
-          target = -amt * Math.exp(-(dx*dx + dy*dy) * 0.5);
-        }
-        sp.v += (STIFF * (target - sp.y) - DAMP * sp.v) * dt;
-        sp.y += sp.v * dt;
-        if (Math.abs(target - sp.y) < 0.02 && Math.abs(sp.v) < 0.05){ sp.y = target; sp.v = 0; }
-        else moving = true;
-        el.style.translate = Math.abs(sp.y) > 0.01 ? ('0 ' + sp.y.toFixed(2) + 'px') : '';
-      });
-      if (moving) st.raf = requestAnimationFrame(tick);
-    }
-    function wake(){ if (!st.raf){ st.last = performance.now(); st.raf = requestAnimationFrame(tick); } }
-    function locate(ev){ const box = b.getBoundingClientRect(); st.p.x = ev.clientX - box.left; st.p.y = ev.clientY - box.top; }
-    row.addEventListener('pointerenter', (ev) => { locate(ev); st.p.in = true; measure(); wake(); });
-    row.addEventListener('pointermove',  (ev) => { locate(ev); st.p.in = true; if (!st.ctr) measure(); wake(); });
-    row.addEventListener('pointerleave', () => { st.p.in = false; wake(); });
-  }
-
-  return { reveal, lift };
+  return { reveal };
 })();
 
 /* ===========================================================================
@@ -2308,8 +2269,6 @@ requestAnimationFrame(loop);
   const fileEl = $('ufile'), send = $('u-send'), sendTxt = $('u-send-t'), back = $('u-back');
   const API = (Q.get('api') || X.apiBase || '/api').replace(/\/+$/, '');
   const photoLab = $('u-photo').querySelector('.lab b'), textLab = $('u-text').querySelector('.lab b');
-  SplitText.lift($('u-photo'), photoLab);      // hoverEffect=lift：指针靠近时字被托起来
-  SplitText.lift($('u-text'), textLab);
 
   let kind = null, picked = null, busy = false, limits = null, shotUrl = '';
   bodyEl.addEventListener('input', () => { if (note.textContent) say(''); });   // 手一动，提示就让位给字
