@@ -193,7 +193,7 @@ Python 的 `fileConfig` 默认 `disable_existing_loggers=True`，而 `AUTO_MIGRA
 `<默认>/disable/prefer/require` 下各自的结果、以及 psycopg3 作为对照。四行一对，形状就出来了：
 只接受加密的库、库根本不提供 TLS、端口上没人听、握手协议对不上，是四种不同的修法。
 
-这条也记一个**错误的结论**，免得下次再照抄：用户机器上 `main.py` 报
+这条也记一个**错误的结论 + 最后真正的原因**，免得下次再照抄：用户机器上 `main.py` 报
 `ConnectionDoesNotExistError: connection was closed in the middle of operation`
 （Windows 叠一层 `WinError 64`）时，我先归因成"asyncpg 默认不发 SSLRequest，所以被
 `hostssl` 的库关了"，还顺手把 `DB_SSL` 默认写成 `prefer`。**拿真库验过才发现是错的**：
@@ -201,11 +201,16 @@ Python 的 `fileConfig` 默认 `disable_existing_loggers=True`，而 `AUTO_MIGRA
 不给 `ssl` 参数时它**先发的是 SSLRequest**，只有显式 `ssl='disable'` 才走明文。
 所以现在 `DB_SSL` **默认留空 = 不干预**，`test_config.py` 里第一条就钉着这个默认值——
 "修一个其实不存在的 bug"最容易以"看起来更稳"的形式回来。
-症状本身仍然值得留工具：那种报错的 traceback 里没有任何一句指向 TLS。
-`main.py` 现在认出这个形状会**自己**把 `disable / prefer / require` 各连一次并给结论
-（三种都不行时明确说"大概不是 TLS 的事"，不硬编原因）；另外实测 `prefer` 的
-"退回明文"只覆盖**服务器答 `N`** 那一种，TLS 握手已经开始再失败是不会重试的——
-所以"只有 `disable` 连得上"是一种真实存在的形状，不是理论。
+
+真正的原因是他后来一句 `psql` 暴露的：**目标库 `mytree` 不存在**。关键在于 PostgreSQL 报这种错是
+"发一条 FATAL，然后立刻关连接"，而 Windows 的 proactor 事件循环在这一步常常来不及把那条消息读出来
+（就变成 `WinError 64` + "closed in the middle of operation"）。Linux 上同一个场景 asyncpg 报的是
+规规矩矩的 `InvalidCatalogNameError: database … does not exist`，所以**这个坑是平台特有的，
+"客户端报上来的错"不能当事实来源**。修法是不再解读错误文本：`main.py` 先连**维护库 `postgres`**，
+问 `select 1 from pg_database where datname = :d`，没有就 `CREATE DATABASE`，然后再连目标库确认一次。
+顺手两个实测事实：`prefer` 的"退回明文"只覆盖**服务器答 `N`** 那一种（握手已开始再失败不会重试，
+所以"只有 `disable` 连得上"是一种真形状）；`dbcheck` 的明文启动包探测只会读到 `R`，
+因为 PG 是**先认证、后报库不存在**，不走完 scram 拿不到那句 FATAL。
 
 ## 5. 上线（nginx 发静态 + 反代 /api）
 

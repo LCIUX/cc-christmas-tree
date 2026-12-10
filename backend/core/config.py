@@ -51,6 +51,9 @@ def sqlalchemy_url(dsn: str, ssl: str | None = None) -> str:
     免得下一个读代码的人以为"这里以前埋着那个 bug"。
     真要查的是 **SSLRequest 之后**发生了什么，跑 `dev\\dbcheck.py`（双击 `dev\\dbcheck.bat`）：
     它把库对 SSLRequest 的回答、明文启动包收不收、每种 ssl 模式各自的结果一次打全。
+    **这台机器上最后的答案根本不是 TLS**：是目标库 `mytree` 不存在，而 PG "发完 FATAL 就关连接"
+    在 Windows 上会把那条消息吞掉（`psql` 能看到 `数据库 "mytree" 不存在`）。所以别照着这一项去猜库名/权限
+    的问题——建库这件事交给 `main.py`，它先连维护库问 `pg_database`，不读错误文本。
     常见三种落法：库支持 TLS 但握手在 Python 这边失败 -> `DB_SSL=disable`（本机回环走明文，
     自己权衡）；库要求必须加密 -> `DB_SSL=require`；PG 18 开了 direct TLS 协商 ->
     驱动这层拧不动，得回头看服务端的 `ssl_negotiation`。

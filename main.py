@@ -212,60 +212,88 @@ def ensure_database(dsn: str, ssl: str | None = None) -> None:
         return
 
     async def run() -> None:
-        engine = create_async_engine(url, pool_size=1, max_overflow=0,
-                                     connect_args={"timeout": 5})
-        try:
-            async with engine.connect() as conn:
-                await conn.execute(text("select 1"))
-            log("[db] existing database reachable")
-            return
-        except Exception as e:
-            msg = str(e)
-            if "does not exist" in msg:
-                pass                              # 库还没有：不 return，走下面建库那段
-            else:
-                if "no pg_hba.conf entry" in msg.lower():
-                    log("[db] 服务器说 pg_hba.conf 里没有放行这个来源/这种连接方式。")
-                    log("       常见两种：只写了 hostssl 而这次走了明文；或者地址段没包含 127.0.0.1。")
-                    log("       改库那边的 pg_hba.conf（改完要 reload），不是改这里的代码。")
-                elif "password authentication failed" in msg or "28p01" in msg.lower():
-                    log("[db] 用户名或密码不对：检查 backend\\.env 里的 DATABASE_URL")
-                elif "refused" in msg or "could not connect" in msg or "No such file" in msg:
-                    log("[db] 连不上那个地址 —— PostgreSQL 服务大概没在跑")
-                    log("       services.msc 里找 postgresql-x64-* 启动它")
-                elif _looks_reset(e, msg):
-                    # 2026-12-10 用户机器上真实卡住的一行：同一个 DSN 用 psycopg3 连得上，
-                    # 换成 asyncpg 就成了"连接被半路关掉"，Windows 的 proactor 还叠一层 WinError 64。
-                    # 我第一版把它归因成"asyncpg 不发 SSLRequest"，**拿真库验过是错的**
-                    # （0.30.0 / 0.31.0 不给 ssl 参数时都会先发 SSLRequest）。
-                    # 另外别指望驱动自己兜住：`prefer` 的 advisory 只覆盖"服务器答 N"这一种，
-                    # 已经进了 TLS 再被掐掉是不会退回明文重试的（实测 relay_b 那种库就直连失败）。
-                    # 原因不该靠猜，所以这里把三种 TLS 模式各连一次，让屏幕直接给答案。
-                    log("[db] 连接被半路关掉了（不是密码错，也不是端口没人听）。")
-                    log("     这种形状多半与 TLS 协商有关，我自己挨个试给你看：")
-                    await probe_ssl_modes(dsn, make_url, create_async_engine, text)
-                else:
-                    # 带上异常类名：握手失败那类异常 `str()` 可能是空的，
-                    # 只印消息就成了一行"() —— 交给后端报错"，比原来更难查
-                    log(f"[db] 探测没成功：{type(e).__name__}: {msg[:140]}")
-                log("[db] 上面只是提示，真正的报错交给后端")
-                return
-        finally:
-            await engine.dispose()
-
         target = db_name(dsn)
-        engine = create_async_engine(swap_db(url, "postgres"), isolation_level="AUTOCOMMIT",
-                                     connect_args={"timeout": 8})
+
+        async def connect(url_: str, sql: str | None = None, params: dict | None = None,
+                          fetch: bool = False, autocommit: bool = False):
+            """开一条一次性连接跑一句 SQL，回来就 dispose。
+
+            `fetch` 必须显式给：对 `CREATE DATABASE` 这种没有结果集的语句调 `.scalar()`
+            会抛 `ResourceClosedError`（语句其实**已经执行了**，只是返回值读不到），
+            于是屏幕上报"建库失败"而库其实建好了——这种"报错但事情成了"最坑。
+            """
+            kw = {"pool_size": 1, "max_overflow": 0, "connect_args": {"timeout": 6}}
+            if autocommit:
+                kw["isolation_level"] = "AUTOCOMMIT"
+            eng = create_async_engine(url_, **kw)
+            try:
+                async with eng.connect() as conn:
+                    if sql is None:
+                        await conn.execute(text("select 1"))
+                        return None
+                    result = await conn.execute(text(sql), params or {})
+                    return result.scalar() if fetch else None
+            finally:
+                await eng.dispose()
+
+        async def explain(exc: Exception, stage: str) -> None:
+            """连不上时按能确定地说一句话，别让人对着 traceback 猜。"""
+            msg = str(exc)
+            low = msg.lower()
+            if "no pg_hba.conf entry" in low:
+                log(f"[db] {stage}：服务器说 pg_hba.conf 没放行这个来源/这种连接方式。")
+                log("       改库那边的 pg_hba.conf（改完 reload），代码这边没有开关。")
+            elif "password authentication failed" in low or "28p01" in low:
+                log(f"[db] {stage}：用户名或密码不对，检查 backend\\.env 里的 DATABASE_URL")
+            elif "refused" in low or "could not connect" in low or "No such file" in low:
+                log(f"[db] {stage}：连不上那个地址 —— PostgreSQL 服务大概没在跑，"
+                    "services.msc 里找 postgresql-x64-* 启动它")
+            elif _looks_reset(exc, msg):
+                log(f"[db] {stage}：连接被半路关掉了。这种形状有两条常见出路，")
+                log("       一条是 TLS 协商，一条是**服务器发完 FATAL 立刻关连接、客户端没读到那条消息**")
+                log("       （Windows 上 proactor 会把它报成 WinError 64 / connection was closed）。")
+                log("       所以下面先试 TLS 三种模式，再按维护库的结果判断是不是前者：")
+                await probe_ssl_modes(dsn, make_url, create_async_engine, text)
+            else:
+                # 带上异常类名：握手失败那类异常 `str()` 可能是空的，
+                # 只印消息就成了一行空白，比原来更难查
+                log(f"[db] {stage}：{type(exc).__name__}: {msg[:140]}")
+
+        # ---- 顺序是关键 ----
+        # 先问**维护库**（`postgres` 一定在），而不是"连目标库、读它报的错"。
+        # 用户机器上实测：psql 明明收到了 `致命错误: 数据库 "mytree" 不存在`，
+        # asyncpg 看到的却只有 "connection was closed in the middle of operation"——
+        # 服务器发完这条 FATAL 就关连接，Windows 的 proactor 竞态把消息吞了。
+        # 所以"靠错误文本判断库在不在"在这台机器上根本不成立，改成靠 pg_database 查。
+        maint = swap_db(url, "postgres")
         try:
-            async with engine.connect() as conn:
-                # CREATE DATABASE 不能参数化；库名来自你自己的 DSN，这里只做引号转义
-                await conn.execute(text('CREATE DATABASE "{}"'.format(target.replace('"', '""'))))
-            log(f"[db] created database {target!r}")
+            exists = await connect(maint, "select 1 from pg_database where datname = :d",
+                                   {"d": target}, fetch=True)
         except Exception as e:
-            log(f"[db] could not create the database automatically: {str(e)[:160]}")
-            log(f'     手动建一次即可： psql -U postgres -c "CREATE DATABASE {target}"')
-        finally:
-            await engine.dispose()
+            await explain(e, "连维护库 postgres 失败")
+            log("[db] 这一步失败说明问题在连接层（TLS/密码/端口/pg_hba），与库名无关")
+            return
+
+        if not exists:
+            try:
+                # CREATE DATABASE 不能参数化；库名来自你自己的 DSN，这里只做引号转义
+                await connect(maint, 'CREATE DATABASE "{}"'.format(target.replace('"', '""')),
+                              autocommit=True)
+                log(f"[db] created database {target!r}（原来不存在，已替你建好）")
+            except Exception as e:
+                log(f"[db] 建库 {target!r} 失败：{type(e).__name__}: {str(e)[:140]}")
+                log(f'     手动建一次即可： psql -U postgres -c "CREATE DATABASE {target}"')
+                return
+
+        try:
+            await connect(url)
+            log(f"[db] 目标库 {target!r} 连得上" if exists else
+                f"[db] 新库 {target!r} 已经能连上")
+        except Exception as e:
+            await explain(e, f"维护库连得上、库 {target!r} 也在，但连它失败")
+            log("[db] 这种情况一般是**这条库本身的权限**：pg_hba 里 database 那一列没放行，"
+                "或者角色对这块库没有 CONNECT。用 psql 复现一次最快："
+                f" psql -h 127.0.0.1 -p 5432 -U postgres -d {target}")
 
     asyncio.run(run())
 
