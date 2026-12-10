@@ -178,11 +178,15 @@ html.touch #rotate{display:flex}
 #rotate .icon{
   width:36px;height:36px;display:block;color:#fff
 }
-#dock .dsep{
+/* 分隔线：上面 dock 里那条的样式**整条复用**，只是把选择器扩到弹窗的菜单（用户："手机端时这个
+   照片按钮和聊天按钮中间怎么没有分割线，上面都有"）。注意 dock 那条本身是
+   **桌面隐藏、`html.touch` 才显示**——这里跟着一起，才真叫"和上面一样"。
+   1px × 22（44 的行上下各 margin 11）渐变，落在两格中间正好是 l=50，与 dock 第一条同位。 */
+#dock .dsep,#umenu .dsep{
   display:none;width:1px;margin:11px 0;pointer-events:none;
   background:linear-gradient(180deg,transparent,rgba(255,255,255,.30) 24%,rgba(255,255,255,.30) 76%,transparent)
 }
-html.touch #dock .dsep{display:block}
+html.touch #dock .dsep,html.touch #umenu .dsep{display:block}
 /* [v2.20] 音符常亮白（不再有 75% 暗态）；暂停只用一条斜线划掉表示 */
 #music{width:44px;display:grid;place-items:center;opacity:1;color:#fff;transition:color .18s ease}
 #music .icon{width:19px;height:19px;fill:currentColor}
@@ -221,8 +225,10 @@ html.touch #dock .dsep{display:block}
    "跟上面的音乐播放按钮和重播一次的按钮一样长"、"最左侧和最右侧太窄了，你看看上面的按钮就不会"、
    "距离跟左上角的那个音乐按钮图标按钮那一块对齐"、"照片图标和聊天图标也是跟上面一样保持一致的大小"。
    实测 `#dock` = 146×44、`padding:0 6px`、两枚 1px `.dsep` → 三格落在 l=**6 / 51 / 96**。
-   于是胶囊 = 6 + 44 + 1 + 44 + 6 = **101**，两格同样落在 l=6 / 51（那 1px 只是 dock 的分隔节奏位，
-   这里不画线）；图标盒子跟着从 46 收到 **36**，与 `#upl`/重播/音符的 `.icon` 同一个数。
+   于是胶囊 = 6 + 44 + 1 + 44 + 6 = **101**，两格同样落在 l=6 / 51；中间那 1px 就是 dock 那条
+   `.dsep`（**样式整条复用**，同样只在 `html.touch` 下显示——桌面本来也没有）；
+   图标盒子跟着从 46 收到 **36**，与 `#upl`/`#replay` 的 `.icon` 同一个数
+   （`#music .icon` 是 19，因为那张 SVG 墨迹铺满画布，对齐要看可见尺寸不能只看数字）。
    那 6px 的内缩加在 `#umenu{padding:0 6px}` 而不是 `#upanel` 上，因为面板的 padding 归 0 是
    上一轮为了表单屏对齐才做的，动它会把表单屏一起改掉。
    表单屏必须还是 200（101 里塞不下 textarea 和送出键），所以宽度是**两态**：
@@ -271,7 +277,7 @@ html.touch #dock .dsep{display:block}
    面板仍 `right:0` 挂在飞机珠下面（他把 `left:0` 那版打回来了，理由见上面那条注释）。
    图标盒子跟着收到 **36px**（与 `#upl`/重播同尺寸，见下一条注释）→ 44 的格子四周各余 4px，
    不再需要靠"溢出 1px 空白"救尺寸；`.urow{overflow:hidden}` 留着只是给 :active 高亮做圆角兜底。 */
-#umenu{display:flex;gap:1px;padding:0 6px}
+#umenu{display:flex;gap:0;padding:0 6px}
 .urow{
   flex:1;height:44px;overflow:hidden;
   display:flex;align-items:center;justify-content:center;border-radius:22px;
@@ -653,6 +659,8 @@ html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-
       </g>
       </svg>
     </div>
+    <!-- 与 dock 同一条 .dsep 样式（见上面那条注释）：手机端显示、桌面隐藏 -->
+    <i class="dsep" aria-hidden="true"></i>
     <div class="urow" id="u-text" role="button" tabindex="0" aria-label="写一段心里话">
       <svg class="icon" viewBox="0 0 800 800" aria-hidden="true">
       <g transform="translate(0.000000,800.000000) scale(0.100000,-0.100000)" fill="currentColor" stroke="none">
