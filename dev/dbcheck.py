@@ -209,30 +209,41 @@ def verdict(parts: dict, ssl_ans: str, plain_ans: str, asyncpg_results: dict) ->
                          "多半是认证方式或权限，把 [3] 那几行原文贴回来。")
         return lines
 
+    encrypted_ok = [m for m in ok_modes if m in ("prefer", "require", "<默认>")]
+    only_plain = bool(ok_modes) and set(ok_modes) <= {"disable"}
+
     if ok_modes and "<默认>" in ok_modes:
         lines.append("  asyncpg 默认就能连上 -> TLS 协商不是你的问题。")
         lines.append("  要是 main.py 仍然起不来，把它的报错原文贴回来（别只贴最后一行）。")
         return lines
 
-    if server_tls and plain_dead and not ok_modes:
-        lines.append("  形状：库支持 TLS（SSLRequest 答 S），明文启动包被直接关掉 = 它只接受加密连接；")
-        lines.append("        但 asyncpg 每一种模式都进不去，说明卡在 TLS 握手本身。")
-        lines.append("        先试 backend/.env 里 DB_SSL=require；还失败就把 [3] 的报错原文贴回来"
-                     "（Python 的 ssl 与这台服务器的 OpenSSL 版本/密码套件对不上时要看协议层）。")
+    if only_plain and server_tls:
+        lines.append("  形状：库答应加密（SSLRequest 答 S），可 asyncpg 只有 ssl=disable 进得去")
+        lines.append("        -> **TLS 握手这一步过不去**（证书/协议版本/密码套件，")
+        lines.append("        或者中间有安全软件在拦这条连接）。")
+        lines.append("        本机回环上可以先 backend/.env 写 DB_SSL=disable 跑起来；")
+        lines.append("        库不在同一台机器上时这只是权宜，得回头查服务器端 ssl_* 与中间设备。")
         return lines
 
-    if server_tls and plain_dead:
+    if plain_dead and encrypted_ok:
         lines.append("  形状：库只接受加密连接（SSLRequest 答 S，明文启动包被关掉）。")
-        lines.append(f"        能连上的模式：{', '.join(ok_modes)}；在 backend/.env 里写 DB_SSL=require 即可。")
+        lines.append(f"        能连上的模式：{', '.join(ok_modes)}；"
+                     f"backend/.env 写 DB_SSL={encrypted_ok[0]} 即可。")
+        return lines
+
+    if plain_dead and not ok_modes:
+        lines.append("  加密和不加密都不收，asyncpg 一种模式都没连上 -> 不是协商方式的事。")
+        lines.append("        看 [3] 里的报错：`no pg_hba.conf entry` 是 pg_hba 没放行这条来源；")
+        lines.append("        认证失败是密码/角色；都不像就把整段贴回来。")
         return lines
 
     if server_no_tls and ok_modes:
-        lines.append("  形状：库不提供 TLS（答 N），asyncpg 靠默认走明文连上了。")
-        lines.append("        那 DB_SSL 保持留空就行；要真加密得先在服务器上开 ssl 并改 pg_hba。")
+        lines.append("  形状：库不提供 TLS（答 N），asyncpg 走明文连上了。")
+        lines.append("        DB_SSL 保持留空就行；要真加密得先在服务器上开 ssl 并改 pg_hba。")
         return lines
 
     if server_no_tls and not ok_modes:
-        lines.append("  库不提供 TLS，asyncpg 全模式失败 -> 不是加密的事。")
+        lines.append("  库不提供 TLS，asyncpg 全模式失败 -> 与加密无关。")
         lines.append("        看 [3] 第一行（<默认>）的报错：认证方式（scram/trust）、库名、权限都长那样。")
         return lines
 

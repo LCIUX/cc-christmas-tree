@@ -116,13 +116,15 @@ CORS 特例——本地看到的行为就是将来 nginx 之后的行为。真�
 ——库不存在时它会替你建。后端本身在 3.13 上跑没问题，只有内嵌库这一步挑版本。
 
 **`connection was closed in the middle of operation`（常伴随 `WinError 64`）**
-→ 这条报错的 traceback 里没有任何一句指向加密，所以**别猜，双击 `dev\dbcheck.bat`**：
-它会把库对 `SSLRequest` 的回答（S/N）、明文启动包收不收、asyncpg 在
-`disable / prefer / require` 下各自的结果、以及 psycopg3 的对照一次打全，
-最后一段直接给判断和该写哪个 `DB_SSL`。
-顺带一句：我第一次遇到它时给出的解释（"asyncpg 不发 SSLRequest"）**是错的**，
-拿真库验过：0.30 和 0.31 不给 `ssl` 参数时都会先发 `SSLRequest`。
-所以 `DB_SSL` 默认留空（不干预驱动的行为），它只是给你留着的一颗螺丝。
+→ 现在**不用另跑命令**：`main.py` 认出这个形状之后会自己拿 `DB_SSL=disable / prefer / require`
+各连一次，逐行打印结果，末尾直接告诉你该往 `backend\.env` 里写哪一行
+（三种都不行时它会明说"大概不是 TLS 的事"，不会硬给结论）。
+想知道得更细（服务器对 `SSLRequest` 回答 S 还是 N、明文启动包收不收、psycopg 的对照），
+跑 `D:\PYTHON\python.exe dev\dbcheck.py`。
+这条也留个案底：我第一次给的解释（"asyncpg 不发 SSLRequest"）**是错的**，
+拿真库验过——0.30 和 0.31 不给 `ssl` 参数时都会先发 `SSLRequest`；
+`prefer` 的"退回明文"只在服务器答 `N` 时生效，握手已经开始再失败就不会重试。
+所以 `DB_SSL` 默认留空 = 不干预驱动的行为，它只是留给你拧的螺丝。
 
 **改了 `backend/.env` 里的键但服务没反应** → 现在 `main.py` 会把 `.env` **整份**透传给后端进程
 （以前只转六个键，`DB_SSL`、`RATE_IP_DAY`、`REQUIRE_APPROVAL` 这些写了等于没写）。

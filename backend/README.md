@@ -202,6 +202,10 @@ Python 的 `fileConfig` 默认 `disable_existing_loggers=True`，而 `AUTO_MIGRA
 所以现在 `DB_SSL` **默认留空 = 不干预**，`test_config.py` 里第一条就钉着这个默认值——
 "修一个其实不存在的 bug"最容易以"看起来更稳"的形式回来。
 症状本身仍然值得留工具：那种报错的 traceback 里没有任何一句指向 TLS。
+`main.py` 现在认出这个形状会**自己**把 `disable / prefer / require` 各连一次并给结论
+（三种都不行时明确说"大概不是 TLS 的事"，不硬编原因）；另外实测 `prefer` 的
+"退回明文"只覆盖**服务器答 `N`** 那一种，TLS 握手已经开始再失败是不会重试的——
+所以"只有 `disable` 连得上"是一种真实存在的形状，不是理论。
 
 ## 5. 上线（nginx 发静态 + 反代 /api）
 

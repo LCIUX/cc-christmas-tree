@@ -105,6 +105,81 @@ def pgserver_hint() -> None:
     log("")
 
 
+def _looks_reset(msg: str) -> bool:
+    """"连接被半路关掉"的几种说法（asyncpg 原生 / SQLAlchemy 包装 / Windows proactor）。"""
+    m = msg.lower()
+    return ("closed in the middle of operation" in m or "winerror 64" in m
+            or "connectionreseterror" in m or "connection was closed unrecoverably" in m
+            or "server closed the connection unexpectedly" in m)
+
+
+async def probe_ssl_modes(dsn: str, make_url, create_async_engine, text) -> list[str]:
+    """把 disable / prefer / require 各连一次，打印结果，最后给一句"该写哪个"。
+
+    为什么放在 main.py 里而不是让人去跑 dbcheck：**同一条命令就能出答案**才是真有用的诊断。
+    `dbcheck.py` 仍然在那儿，它多测了"服务器对 SSLRequest 怎么回答""psycopg 对照"这些
+    这一层问不出来的东西。
+    三种全失败时**别硬给结论**——那种情况多半与 TLS 无关，说清这点比编一个原因重要。
+    """
+    ok = []
+    for mode in ("disable", "prefer", "require"):
+        try:
+            eng = create_async_engine(make_url(dsn, mode), pool_size=1, max_overflow=0,
+                                      connect_args={"timeout": 6})
+            try:
+                async with eng.connect() as conn:
+                    await conn.execute(text("select 1"))
+            finally:
+                await eng.dispose()
+            log(f"       DB_SSL={mode:<9} 连上了")
+            ok.append(mode)
+        except Exception as e:
+            m = str(e)
+            if "does not exist" in m:               # 连上了，只是库还没有——这正是要的结果
+                log(f"       DB_SSL={mode:<9} 连上了（库还不存在，main.py 会替你建）")
+                ok.append(mode)
+            else:
+                log(f"       DB_SSL={mode:<9} 连不上：{type(e).__name__} {m[:60]}")
+    if not ok:
+        log("       三种 TLS 模式都进不去 -> 大概不是加密的事。")
+        log("       跑一次 python dev\\dbcheck.py：它会打印服务器对 SSLRequest 的回答、")
+        log("       明文启动包收不收、以及 psycopg3 在同一个 DSN 上的对照结果。")
+    elif "disable" in ok and len(ok) == 1:
+        log("       只有明文连得上 -> 这台库的 TLS 握手在这边过不去（证书/协议版本/密码套件，")
+        log("       或者中间有设备在拦）。本机回环上可以先用明文：在 backend\\.env 写 DB_SSL=disable")
+        log("       注意：这只在 127.0.0.1 上可接受；库在别的机器上时别这么长期跑。")
+    elif "disable" not in ok:
+        log(f"       必须加密才连得上（能用的模式：{', '.join(ok)}）-> "
+            f"backend\\.env 写 DB_SSL={ok[0]}")
+    else:
+        log(f"       明文和加密都连得上（{', '.join(ok)}）-> DB_SSL 保持留空就行；"
+            "那这次失败另有原因，跑 python dev\\dbcheck.py 看第一段")
+    return ok
+
+
+def _looks_reset(exc: BaseException, msg: str) -> bool:
+    """"连接被半路关掉"的几种形状。别只看消息：**TLS 握手过不去时 asyncio/ssl 抛的异常
+    `str()` 可能是空的**（实测 `asyncio.IncompleteReadError` 就是），只按文字匹配会静默走不到
+    诊断分支——屏幕上只剩一行 `() —— 交给后端报错`，比原来还难查。所以类型名也要看。"""
+    names = {type(exc).__name__}
+    node, hops = exc, 0
+    while node is not None and hops < 6:          # asyncpg 的错常挂在 __cause__/__context__ 里
+        node = node.__cause__ or node.__context__
+        if node is not None:
+            names.add(type(node).__name__)
+            hops += 1
+    m = msg.lower()
+    hit = bool(names & {"ConnectionResetError", "ConnectionAbortedError",
+                        "IncompleteReadError", "ConnectionDoesNotExistError",
+                        "ConnectionRejectionError"}) or any(
+        n.lower().endswith("sslerror") for n in names)
+    return hit or any(k in m for k in (
+        "closed in the middle of operation", "winerror 64", "errno 64",
+        "winerror 10054", "winerror 10053", "errno 10054", "errno 10053",
+        "指定的网络名不再可用", "远程主机强迫关闭",
+        "server closed the connection unexpectedly", "connection reset by peer"))
+
+
 def ensure_database(dsn: str, ssl: str | None = None) -> None:
     """用别人的库时先探一次：库不存在就建一个（只建，绝不动已有的东西）。
     这样 B 路线真的只需要一行 DATABASE_URL，不必再教人用 psql。
@@ -146,25 +221,34 @@ def ensure_database(dsn: str, ssl: str | None = None) -> None:
             return
         except Exception as e:
             msg = str(e)
-            if "does not exist" not in msg:
-                if "password authentication failed" in msg or "auth" in msg.lower():
+            if "does not exist" in msg:
+                pass                              # 库还没有：不 return，走下面建库那段
+            else:
+                if "no pg_hba.conf entry" in msg.lower():
+                    log("[db] 服务器说 pg_hba.conf 里没有放行这个来源/这种连接方式。")
+                    log("       常见两种：只写了 hostssl 而这次走了明文；或者地址段没包含 127.0.0.1。")
+                    log("       改库那边的 pg_hba.conf（改完要 reload），不是改这里的代码。")
+                elif "password authentication failed" in msg or "28p01" in msg.lower():
                     log("[db] 用户名或密码不对：检查 backend\\.env 里的 DATABASE_URL")
                 elif "refused" in msg or "could not connect" in msg or "No such file" in msg:
                     log("[db] 连不上那个地址 —— PostgreSQL 服务大概没在跑")
                     log("       services.msc 里找 postgresql-x64-* 启动它")
-                elif "closed in the middle of operation" in msg or "winerror 64" in msg.lower():
-                    # 2026-12-10 用户机器上真实卡住过的一行：同一个 DSN 用 psycopg3 连得上，
+                elif _looks_reset(e, msg):
+                    # 2026-12-10 用户机器上真实卡住的一行：同一个 DSN 用 psycopg3 连得上，
                     # 换成 asyncpg 就成了"连接被半路关掉"，Windows 的 proactor 还叠一层 WinError 64。
-                    # 我第一版把它归因成"asyncpg 不发 SSLRequest"，**拿真库验过是错的**：
-                    # 0.30.0 / 0.31.0 不给 ssl 参数时都会先发 SSLRequest。
-                    # 所以这里不乱猜原因，只给一条能自己问出答案的路。
-                    log("[db] 连接被服务器半路关掉了（不是密码错，也不是端口没人听）。")
-                    log("     双击 dev\\dbcheck.bat —— 它会把库对 SSLRequest 的回答、")
-                    log("     明文启动包收不收、每种 TLS 模式各自的结果一次打全，照着判断段改。")
-                    log(f"     现在用的 DB_SSL={ssl if ssl is not None else DEFAULT_DB_SSL!r}"
-                        "（空=交给 asyncpg 自己；可选 disable / allow / prefer / require / verify-ca / verify-full）")
-                    log("     写在 backend\\.env 里那一行，改完重跑 main.py")
-                log(f"[db] ({msg[:140]}) —— 交给后端报错，先继续")
+                    # 我第一版把它归因成"asyncpg 不发 SSLRequest"，**拿真库验过是错的**
+                    # （0.30.0 / 0.31.0 不给 ssl 参数时都会先发 SSLRequest）。
+                    # 另外别指望驱动自己兜住：`prefer` 的 advisory 只覆盖"服务器答 N"这一种，
+                    # 已经进了 TLS 再被掐掉是不会退回明文重试的（实测 relay_b 那种库就直连失败）。
+                    # 原因不该靠猜，所以这里把三种 TLS 模式各连一次，让屏幕直接给答案。
+                    log("[db] 连接被半路关掉了（不是密码错，也不是端口没人听）。")
+                    log("     这种形状多半与 TLS 协商有关，我自己挨个试给你看：")
+                    await probe_ssl_modes(dsn, make_url, create_async_engine, text)
+                else:
+                    # 带上异常类名：握手失败那类异常 `str()` 可能是空的，
+                    # 只印消息就成了一行"() —— 交给后端报错"，比原来更难查
+                    log(f"[db] 探测没成功：{type(e).__name__}: {msg[:140]}")
+                log("[db] 上面只是提示，真正的报错交给后端")
                 return
         finally:
             await engine.dispose()
