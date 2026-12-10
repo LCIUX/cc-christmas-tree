@@ -350,7 +350,8 @@ html.touch #dock .dsep,html.touch #umenu .dsep{display:block}
    横图/竖图/方图都按原比例完整显示（见下面 img 的 max-* 夹取）。 */
 #u-shot{position:relative;margin:0;padding:0;border-radius:12px;overflow:hidden;
   display:none;place-items:center}
-/* 删除叉叉钉在**那块液态玻璃的右上角**（定位基准是 .ubox，不是图片本身），
+/* 删除叉叉钉在**写入区的右上角**（定位基准是 .ubox 这个 relative 容器，不是图片本身；
+   2026-12-11 起 .ubox 不再是玻璃，但"跟着容器走、图怎么换比例它都不动"这件事没变），
    于是图怎么换比例它都不动。只在有预览时出现——显隐用兄弟选择器 #u-shot.on ~ #u-clear，
    JS 不用管。它是"移除这张图"而不是"关掉弹窗"，所以做成实色红点，不再套一层玻璃。 */
 #u-clear{
@@ -370,8 +371,12 @@ html.touch #dock .dsep,html.touch #umenu .dsep{display:block}
   max-height:min(58vh,320px);object-fit:contain}
 /* 内边距四边对齐（原来底部留了 26px 给"贴在框底的那行提示"——提示已经不在那儿了，
    那 26px 就变成用户说的"图片下方一大块空白"）。
-   min-height 也去掉：文字档的高度由 textarea 自己撑，图片档由预览图撑。 */
-.ubox{position:relative;margin:0 2px 10px;padding:12px;border-radius:16px}
+   min-height 也去掉：文字档的高度由 textarea 自己撑，图片档由预览图撑。
+   [2026-12-11] 这块不再是玻璃（.glass/data-gf 与那份 gf-ubox 滤镜都已删），
+   所以 `border-radius` 一并去掉——没有底就没有可切的角；`position:relative` 必须留着，
+   红色叉叉是按它定位在容器右上角的。照片的圆角由 `#u-shot{border-radius:12px;overflow:hidden}`
+   自己管，跟材质无关。 */
+.ubox{position:relative;margin:0 2px 10px;padding:12px}
 /* 写字的地方透明地躺在玻璃上——边框、圆角、内发光全是 .glass/.grim 的，
    所以这里一个 border 都不写，也就没有"聚焦变黄边"这回事。 */
 #u-body{
@@ -391,13 +396,18 @@ html.touch #dock .dsep,html.touch #umenu .dsep{display:block}
 #u-note.tone-bad{color:#ffc0b0}
 #u-note.tone-ok{color:var(--gold)}
 .ufoot{display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:2px 6px 2px}
-/* 送出键：外观全部交给 .glass（磨砂兜底档 + .glive 的 svg 档），这里只定形状与字。
-   以前是金色渐变——那是第四种材质，用户要求"和现有按钮一样"，所以底色/阴影/高光一行都不留。 */
+/* 送出键 = **纯文本按钮**（2026-12-11 用户："送出按钮也是，不要叠一层也太玻璃了，有文本按钮就好"）：
+   没底色、没边框、没圆角、没那两层蒙皮，字交给 `.usend b`（东方大楷 400 / 15.5px）。
+   三步演变都在这条注释里：金色渐变（第四种材质）→ 2026-12-10 改成和左边一样的玻璃 → 现在退成文本。
+   `background:none` + `appearance:none` 是**必须写的**：没有 .glass 兜着之后，
+   `<button>` 的用户代理样式（iOS Safari 会画一颗浅灰胶囊）就会露出来。
+   min-width/min-height 留着——进度回显（4% / 97% / 已送出）在里面换字，尺寸不能一跳一跳。 */
 .usend{
-  position:relative;border:0;border-radius:999px;padding:9px 20px;cursor:pointer;
-  min-width:78px;min-height:38px;      /* 进度回显（4% / 97% / 已送出）会在里面变字，宽度得钉住 */
+  position:relative;border:0;background:none;padding:9px 20px;cursor:pointer;
+  -webkit-appearance:none;appearance:none;
+  min-width:78px;min-height:38px;
   display:inline-flex;align-items:center;justify-content:center;
-  color:#fff;font:inherit;font-size:14px;font-weight:700;letter-spacing:.02em
+  color:#fff;font:inherit
 }
 .usend b{position:relative;z-index:2;font-size:15.5px;letter-spacing:.06em;
   text-shadow:0 1px 2px rgba(0,0,0,.85),0 0 9px rgba(6,8,15,.92)}
@@ -704,50 +714,27 @@ html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-
       </button>
       <b id="u-title">写一段心里话</b>
     </div>
-    <!-- [2026-12-10] 写入区本身改成一块玻璃（.glass + gf-ubox 位移滤镜 + 高光/亮边），
-         于是"聚焦描边"这种东西没有存在必要了：亮边一直在那儿，不需要再变颜色。
-         按钮下面那条进度线和状态行整块删除——提示改到框内那条 #u-note，进度回显在按钮上。 -->
-    <div class="ubox glass" data-gf="gf-ubox">
-      <svg class="gfx" aria-hidden="true"><defs>
-    <filter id="gf-ubox" color-interpolation-filters="sRGB" x="0%" y="0%" width="100%" height="100%">
-      <feImage x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="map"/>
-      <feDisplacementMap in="SourceGraphic" in2="map" scale="-180" xChannelSelector="R" yChannelSelector="G" result="dispR"/>
-      <feColorMatrix in="dispR" type="matrix" values="1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0" result="red"/>
-      <feDisplacementMap in="SourceGraphic" in2="map" scale="-170" xChannelSelector="R" yChannelSelector="G" result="dispG"/>
-      <feColorMatrix in="dispG" type="matrix" values="0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 1 0" result="green"/>
-      <feDisplacementMap in="SourceGraphic" in2="map" scale="-160" xChannelSelector="R" yChannelSelector="G" result="dispB"/>
-      <feColorMatrix in="dispB" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 1 0" result="blue"/>
-      <feBlend in="red" in2="green" mode="screen" result="rg"/>
-      <feBlend in="rg" in2="blue" mode="screen" result="tinted"/>
-      <feGaussianBlur in="tinted" stdDeviation="0.5"/>
-    </filter>
-  </defs></svg>
-      <span class="gsheen"></span><span class="grim"></span>
+    <!-- [2026-12-11] 写入区**不再叠一层玻璃**（用户："这个聊天输入框不要再叠一层这个也太玻璃了，
+         完全留白就好"）：摘掉 `.glass` / `data-gf`，那份 gf-ubox 位移滤镜和 `.gsheen`/`.grim`
+         两层蒙皮一起删干净——弹窗外壳自己仍是玻璃，里面这块就是一段留白。
+         照片档共用同一个容器，所以预览图也不再被第二层材质罩住（他同一句里点了"照片的也是"）。
+         输入区的边界现在由光标和文字自己说；[2026-12-10] 那轮"聚焦描边整条删除"是因为亮边常驻，
+         如今没底也没边，逻辑仍然成立：不加回来。
+         按钮下面那条进度线和状态行依旧没有——提示在框内 #u-note，进度回显在送出键上。 -->
+    <div class="ubox">
       <p id="u-note" role="status" aria-live="polite"></p>
       <textarea id="u-body" rows="5" maxlength="300" aria-label="心里话"></textarea>
       <div id="u-shot"><img id="u-shot-img" alt=""></div>
       <button id="u-clear" type="button" aria-label="移除这张图">&#10005;</button>
     </div>
     <div class="ufoot">
-      <!-- [2026-12-10] 送出键改成和左边三个按钮、上传珠、弹窗同一块玻璃：
-           挂 .glass[data-gf] + 自己一份 gf-send 位移滤镜 + .gsheen/.grim，材质一行没新写。
-           文案包在 <b> 里：按钮里现在有 svg 和两层蒙皮，不能再用 textContent 整体替换。 -->
-      <button class="usend glass" id="u-send" type="button" data-gf="gf-send">
-        <svg class="gfx" aria-hidden="true"><defs>
-    <filter id="gf-send" color-interpolation-filters="sRGB" x="0%" y="0%" width="100%" height="100%">
-      <feImage x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="map"/>
-      <feDisplacementMap in="SourceGraphic" in2="map" scale="-180" xChannelSelector="R" yChannelSelector="G" result="dispR"/>
-      <feColorMatrix in="dispR" type="matrix" values="1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0" result="red"/>
-      <feDisplacementMap in="SourceGraphic" in2="map" scale="-170" xChannelSelector="R" yChannelSelector="G" result="dispG"/>
-      <feColorMatrix in="dispG" type="matrix" values="0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 1 0" result="green"/>
-      <feDisplacementMap in="SourceGraphic" in2="map" scale="-160" xChannelSelector="R" yChannelSelector="G" result="dispB"/>
-      <feColorMatrix in="dispB" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 1 0" result="blue"/>
-      <feBlend in="red" in2="green" mode="screen" result="rg"/>
-      <feBlend in="rg" in2="blue" mode="screen" result="tinted"/>
-      <feGaussianBlur in="tinted" stdDeviation="0.5"/>
-    </filter>
-  </defs></svg>
-        <span class="gsheen"></span><span class="grim"></span>
+      <!-- [2026-12-11] 送出键退回**纯文本按钮**（用户："送出按钮也是，不要叠一层也太玻璃了，
+           有文本按钮就好"）：摘掉 .glass / data-gf，连 gf-send 那份位移滤镜与两层蒙皮一起删。
+           留下的是形状与字（min-width 钉住进度回显、kaishu 400、重 text-shadow 保可读）。
+           文案仍包在 <b id="u-send-t"> 里：进度要在里面换字（4% / 97% / 已送出），
+           不能拿 button.textContent 整体替换——那是当年把 svg 一起抹掉的旧事故。
+           [2026-12-10] 那轮"改成和左边三个按钮同一块玻璃"到此撤销。 -->
+      <button class="usend" id="u-send" type="button">
         <b id="u-send-t">送出</b>
       </button>
     </div>
@@ -2414,8 +2401,9 @@ requestAnimationFrame(loop);
   bodyEl.addEventListener('input', () => { if (note.textContent) say(''); });   // 手一动，提示就让位给字
 
   /* 只有一处可以说话：写入框里那一格 #u-note。它带 role=status，读屏也会念。
-     空着的时候不占位（absolute 在框内底部），所以按钮下面再没有第二条区域。 */
-  const box = document.querySelector('.ubox');
+     空着的时候不占位（absolute 在框内底部），所以按钮下面再没有第二条区域。
+     （原来这里还留着一个 `const box = .ubox`，是给 glassSync(box) 用的；
+       2026-12-11 框不再是玻璃，两处 sync 都改指 panel，这个引用就删了。） */
   /* 图片档里框内不写字——那张预览图就是全部内容，字压在它上面只会碍事。
      真要用到字只剩一种情况：报错。报错时先把图撤下来（dropShot），
      让文字独占那一格：图都没送出去，留着它也没有意义。 */
@@ -2429,7 +2417,7 @@ requestAnimationFrame(loop);
     if (kind === 'image' && msg) dropShot();
     note.textContent = msg || '';
     note.className = tone || '';                    // :empty 自己负责"没话就消失"
-    if (window.glassSync) window.glassSync(box);    // 框的高度可能变，位移图跟着重算
+    if (window.glassSync) window.glassSync(panel);    // 框的高度变了会带动**弹窗外壳**变高，位移图跟着重算
   };
   const bad = (msg) => { say(msg, 'tone-bad'); };
   const mb = (n) => Math.max(1, Math.round(n / 1048576));
@@ -2484,7 +2472,9 @@ requestAnimationFrame(loop);
        现在预览显示与否由**当前是哪一档**决定：只有图片档且真有已选文件才亮。 */
     shot.classList.toggle('on', k === 'image' && !!picked);
     prog('送出'); say('');
-    if (window.glassSync) window.glassSync(document.querySelector('.ubox'));   // 换档高度变了，位移图重算一次
+    /* 写入区/预览图换了档，弹窗外壳的高度跟着变 → 同步**外壳**的位移图。
+       （2026-12-11 之前这里是 sync(.ubox)，因为那时框自己就是一块玻璃。） */
+    if (window.glassSync) window.glassSync(panel);
   }
 
   upl.addEventListener('click', (e) => { e.stopPropagation(); isOpen() ? close() : open(); });
