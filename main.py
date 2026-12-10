@@ -31,6 +31,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import atexit
 import json
 import mimetypes
@@ -104,38 +105,51 @@ def pgserver_hint() -> None:
 
 def ensure_database(dsn: str) -> None:
     """用别人的库时先探一次：库不存在就建一个（只建，绝不动已有的东西）。
-    这样 B 路线真的只需要一行 DATABASE_URL，不必再教人用 psql。"""
+    这样 B 路线真的只需要一行 DATABASE_URL，不必再教人用 psql。
+
+    连接走 psycopg3 的异步接口：数据层整个是 AsyncConnectionPool（backend/db/base.py），
+    不留"只有启动前这一步是同步"的例外。
+    """
     try:
         import psycopg
-        from psycopg import sql
+        from psycopg import AsyncConnection, sql
     except ImportError:
         return
-    try:
-        with psycopg.connect(dsn, connect_timeout=5, autocommit=True):
-            log("[db] existing database reachable")
-            return
-    except psycopg.OperationalError as e:
-        if "does not exist" not in str(e):
+
+    async def run() -> None:
+        try:
+            async with await AsyncConnection.connect(dsn, connect_timeout=5, autocommit=True):
+                log("[db] existing database reachable")
+                return
+        except psycopg.OperationalError as e:
+            msg = str(e)
+            if "does not exist" not in msg:
+                if "authentication failed" in msg or "password" in msg.lower():
+                    log("[db] 用户名或密码不对：检查 backend\\.env 里的 DATABASE_URL")
+                elif "refused" in msg or "could not connect" in msg or "No such file" in msg:
+                    log("[db] 连不上 127.0.0.1:5432 —— PostgreSQL 服务大概没在跑")
+                    log("       services.msc 里找 postgresql-x64-* 启动它")
+                log(f"[db] ({msg[:140]}) —— 交给后端报错，先继续")
+                return
+        except Exception as e:
             log(f"[db] cannot reach the database ({str(e)[:140]}) - letting the backend report it")
             return
-    except Exception as e:
-        log(f"[db] cannot reach the database ({str(e)[:140]}) - letting the backend report it")
-        return
 
-    target = "giftwall"
-    try:
-        params = psycopg.conninfo.conninfo_to_dict(dsn)
-        target = params.get("dbname") or target
-        # 连到维护库 postgres 上，只建那一个库
-        mk = getattr(psycopg.conninfo, "make_conninfo", None)
-        params["dbname"] = "postgres"
-        maint = mk(**params) if mk else " ".join(f"{k}={v}" for k, v in params.items() if v)
-        with psycopg.connect(maint, connect_timeout=8, autocommit=True) as conn:
-            conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(target)))
-        log(f"[db] created database {target!r}")
-    except Exception as e:
-        log(f"[db] could not create the database automatically: {str(e)[:160]}")
-        log(f'     手动建一次即可： psql -U postgres -c "CREATE DATABASE {target}"')
+        target = "giftwall"
+        try:
+            params = psycopg.conninfo.conninfo_to_dict(dsn)
+            target = params.get("dbname") or target
+            params["dbname"] = "postgres"          # 连到维护库上建那一个库
+            mk = getattr(psycopg.conninfo, "make_conninfo", None)
+            maint = mk(**params) if mk else " ".join(f"{k}={v}" for k, v in params.items() if v)
+            async with await AsyncConnection.connect(maint, connect_timeout=8, autocommit=True) as conn:
+                await conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(target)))
+            log(f"[db] created database {target!r}")
+        except Exception as e:
+            log(f"[db] could not create the database automatically: {str(e)[:160]}")
+            log(f'     手动建一次即可： psql -U postgres -c "CREATE DATABASE {target}"')
+
+    asyncio.run(run())
 
 
 def start_pg(args, cur: dict):
