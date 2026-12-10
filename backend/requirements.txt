@@ -1,0 +1,11 @@
+# 后端运行时依赖（Python 3.10+，全异步）
+# 装法：pip install -r requirements.txt
+fastapi==0.115.*
+uvicorn[standard]==0.32.*       # 单 worker 起；多 worker 用 gunicorn -k uvicorn.workers.UvicornWorker
+psycopg[binary,pool]==3.2.*     # AsyncConnectionPool；binary wheel 服务器不用编译
+pillow==11.*                    # 图片重编码 + 缩略图（CPU 密集，调用侧放 to_thread）
+aiofiles==24.*                  # 落盘不阻塞事件循环
+python-multipart==0.0.*         # FastAPI 收 multipart 表单必需
+
+# iPhone 直传 HEIC 才需要（可选，装了才认 .heic；不装则 HEIC 返回 415）
+# pillow-heif==0.20.*

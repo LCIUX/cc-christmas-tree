@@ -1,0 +1,20 @@
+# 后端运行时产物——这些绝不能进仓库
+backend/.env
+backend/.env.*
+!backend/.env.example
+backend/data/
+backend/**/__pycache__/
+**/*.pyc
+.pytest_cache/
+.venv/
+venv/
+
+# 编辑器/系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 前端是发布目录，只有 index.html/content.js/assets，不该出现别的
+frontend/.env
+frontend/node_modules/
