@@ -46,11 +46,14 @@ body{
 @font-face{font-family:"XMasFlower";src:url("assets/fonts/xmas-flower.woff2") format("woff2");font-weight:600;font-display:swap}
 /* [v2.29] 大首字 T 专用（用户选定 Great Vibes）；fontsource latin 子集，42KB */
 @font-face{font-family:"GreatVibes";src:url("assets/fonts/great-vibes.woff2") format("woff2");font-weight:400;font-display:block}
-/* 上传弹窗那两行菜单文案专用（用户 2026-12-10 从 20 款样张里点了「阿里妈妈东方大楷」）。
+/* 上传弹窗的文案专用（用户 2026-12-10 从 20 款样张里点了「阿里妈妈东方大楷」）。
+   一开始只喂菜单那两行字；2026-12-11 菜单只剩图标，文案搬进点进去那一屏，
+   于是这支字体跟着用在 标题 / 送出 / 框内提示 三处（见 .uhead b / .usend b / #u-note）。
    这个家族不在 Google Fonts 上，字源是从 jsDelivr 的 cn-fontsource 分包（67 个 unicode-range
-   切片）pyftmerge 合并出来的；子集 44KB / 215 码位 = 两行文案 + 弹窗其余文案 + ASCII + 常见中文标点，
-   改文案不会掉回系统字体。许可与重裁办法见 frontend/FONTS-NOTICE.md。
-   font-display:block 而不是 swap：这文件在本地、只有 44KB，弹窗又是"打开才看得见"，
+   切片）pyftmerge 合并出来的；子集 87KB / 343 码位 = 弹窗里会出现的每句话（**含后端回给提示行
+   的那些话**，2026-12-11 重裁过）+ ASCII + 常见中文标点，改文案不会掉回系统字体。
+   许可与重裁办法见 frontend/FONTS-NOTICE.md。
+   font-display:block 而不是 swap：这文件在本地、只有 87KB，弹窗又是"打开才看得见"，
    用 swap 反而会在逐字进场演到一半时换脸跳一下。*/
 @font-face{font-family:"XMasKai";src:url("assets/fonts/xmas-kai.woff2") format("woff2");font-weight:400;font-display:block}
 .flower{font-family:"XMasFlower",cursive}
@@ -213,13 +216,22 @@ html.touch #dock .dsep{display:block}
    display:none 的元素量不到尺寸，位移图（feImage 按 offsetWidth/Height 现生成）就会是空的，
    点开那一帧玻璃是"没折射的平板"，动画中途还会闪一下。隐藏态照样能量 → 开合全程材质正确。
    transform 只缩到 .94，形变期间位移图与盒子的失配肉眼不可见。
-   宽度史（都是用户点出来的数）：216 → 205（2026-12-10）→ 200（同日）。
-   200px 下实测：行 186×66、`分享一张照片` 占 93px、文字右缘到玻璃内容边还 25px，表单屏
-   `.ubox` 174×132、送出键右距 10px，两屏都不溢出。再收就得先动 `.urow` 的 11px 内边距。 */
+   宽度史（都是用户点出来的数）：216 → 205（2026-12-10）→ 200（同日）。**宽度到此为止**，
+   用户 2026-12-11 明确说"x 轴的长度刚刚好不要改动"，之后只让动高度。
+   200px 下的实测（390×844 / DPR3，outputs/verify_menu.py）：
+     菜单屏 200×159 —— 两个图标按钮 88×140 并排（左 l=7、右 l=105），图标盒子仍是 46px；
+     表单屏（文字档）286 → 291，多的 5px 全在提示行（14px/1.5 替掉 13px/1.4），
+     那是"字体搬到这一屏"带来的，用户明确说字体保持不变；
+     `.ubox` 174×132、送出键右距 10px，两屏都零横向溢出（scrollWidth == clientWidth）。
+   菜单屏历史高度：159（两行带文案）→ 97（图标并排、上下 16px）→ **159（同日改回）**。
+   用户看完说"把高度改回去吧"，所以面板恢复原来那副 5:4 的比例：两格按钮各自 88×140、
+   上下内边距 47px，整屏高度和改版前**分毫不差**（变的只有"没有文字"和"左右排"）。
+   圆角也从 18 提到 **22**，与 #dock、#upl 同一档（他说"玻璃的圆润要和原本其他三个按钮一致"）；
+   里面的 `.ubox` 留 16 = 22 − 7px 内缩，同心关系不破坏。 */
 #upanel{
   position:absolute;top:calc(100% + 10px);right:0;z-index:8;
   width:200px;max-height:calc(100dvh - 92px);overflow-y:auto;
-  border-radius:18px;padding:7px;color:var(--ink);
+  border-radius:22px;padding:7px;color:var(--ink);
   transform-origin:top right;-webkit-overflow-scrolling:touch;touch-action:auto;
   opacity:0;visibility:hidden;transform:translateY(-8px) scale(.94);
   transition:opacity .22s ease,transform .26s cubic-bezier(.22,1.1,.36,1),visibility 0s linear .26s
@@ -230,38 +242,57 @@ html.touch #dock .dsep{display:block}
 }
 /* 弹窗里的文字靠 .tshadow（§12.3 那套可读性手段）而不是加深玻璃底色：
    底色一改就和左边三个按钮不同源了。真嫌亮就再加一层 scrim，别动 .glass。 */
+/* [2026-12-11] 菜单这一屏只剩图标了。用户原话："只想要保留这个相机图标按钮和聊天图标按钮的，
+   这两个排版布局为左右，现有的宽度很好也就是x轴方向的长度刚刚好不要改动，只改动高度"；
+   看过之后又要"把高度改回去"。终态 = **左右两格 + 面板高度与改版前完全一致（159）**，
+   于是每格按钮吃满 88×140（上下各 47px），宽度一个像素没动（186 = 88 + 10 + 88）。
+   文案整条搬进点进去那一屏，东方大楷也跟着搬过去（见下面 .uhead b 那段）。 */
+#umenu{display:flex;gap:10px;padding:2px 0 3px}
 .urow{
-  display:flex;align-items:center;gap:11px;padding:10px 11px;border-radius:14px;
-  color:#fff;cursor:pointer;transition:background .16s ease
+  flex:1;display:flex;align-items:center;justify-content:center;padding:47px 0;border-radius:16px;
+  color:#fff;cursor:pointer;
+  /* background = 按压高亮；opacity/transform = 进场，延迟走 --d，
+     写成一条 transition 而不是两条，是因为 transition 是简写、后一条会整条覆盖前一条 */
+  transition:background .16s ease,opacity .3s ease var(--d,0s),
+             transform .34s cubic-bezier(.22,1.1,.36,1) var(--d,0s)
 }
 .urow:hover,.urow:active{background:rgba(255,255,255,.10)}
 /* zhaopian / wenben 实测墨迹占画布 51%×42% / 50%×42%，所以盒子只是"上限"：
    46px 的盒子看到约 23px 宽。旁边圆形上传键是 36px 盒子≈19px，图标刻意比它大一档
    （用户 2026-12-10 连说两次"再大一点"，从 30→38→46）。
-   再大就该动 SVG 的 viewBox 留白而不是继续加盒子——加盒子只会让行高变胖、字相对显小。 */
+   这次图标尺寸不动：它是方的，改它就等于改用户点名要保留的那个 x 轴长度。 */
 .urow .icon,.uhead .icon{width:46px;height:46px;flex:0 0 auto;color:#fff;pointer-events:none}
-.urow .lab{display:flex;flex-direction:column;gap:2px;min-width:0}
-/* 两行菜单文案 = XMasKai（阿里妈妈东方大楷，用户选定）。
-   字重要写 400：这支字体只有一档，写 600 会让浏览器**合成假粗**，毛笔边锋糊成一团。
-   字距从 .02em 提到 .035em——楷体的撇捺比黑体宽，原字号下不加这点空隙会挤。 */
-.urow .lab b{font-family:"XMasKai",-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
-  font-weight:400;font-size:15px;letter-spacing:.035em;white-space:nowrap}
-/* SplitText 拆出来的每个字。inline-block 是必须的：inline 元素不可变换，transform 会没反应。 */
-.urow .lab b .sc{display:inline-block;will-change:transform,opacity}
-.usep{
-  display:block;height:1px;margin:6px 4px;pointer-events:none;
-  background:linear-gradient(90deg,transparent,rgba(255,255,255,.24) 22%,rgba(255,255,255,.24) 78%,transparent)
+/* 进场：两个图标淡入 + 上浮，左右各错 80ms。初始态只写在 no-preference 里，
+   所以 prefers-reduced-motion 下这条压根不生效、图标直接就位（§12.4）。
+   文案没了，原来挂在那两行字上的"逐字升起"挪到表单标题（见 SplitText / showForm）。 */
+@media (prefers-reduced-motion:no-preference){
+  #umenu .urow{opacity:0;transform:translateY(14px)}
+  #upanel.open #umenu .urow{opacity:1;transform:none}
 }
+#u-photo{--d:.06s}
+#u-text{--d:.14s}
 /* 位移图的"边缘"是按 min(宽,高)×7% 算的：44px 的小珠上只有 3px 参与折射，
    200×~160 的弹窗上摊到整块（实测 edge≈5px），字底下那颗亮星会被折成彩色条纹。
-   材质一行不改（用户要求同一套玻璃），按 §12.3 的老办法只把文字阴影加重一档。 */
-#upanel .urow b,#upanel .uhead b{
+   材质一行不改（用户要求同一套玻璃），按 §12.3 的老办法只把文字阴影加重一档。
+   `.urow b` 那半条已经随菜单文案一起删掉，这里管的是表单屏的标题。 */
+#upanel .uhead b{
   text-shadow:0 1px 2px rgba(0,0,0,.85),0 0 9px rgba(6,8,15,.92),0 0 22px rgba(6,8,15,.7)
 }
 #uform{display:none;padding:2px 4px 4px}
 #uform.on{display:block}
 .uhead{display:flex;align-items:center;gap:8px;padding:4px 6px 8px;color:#fff}
-.uhead b{font-size:14.5px;font-weight:600;letter-spacing:.02em}
+/* 表单屏的三处文案（标题 / 送出 / 框内提示）用东方大楷 XMasKai——就是原来菜单那两行字
+   选定的那支，用户 2026-12-11 让它跟着文案一起搬进来。
+   字重一律写 400：这支字体只有一档，写 600 会让浏览器**合成假粗**，毛笔边锋糊成一团。
+   字号各上调半号到一号、字距加宽：楷体的撇捺比黑体宽、视觉尺寸偏小，照原号数排会显矮会挤。
+   子集 343 码位含 ASCII 全量，「送出 / 已 / 正在传 / 这好像不是图片文件 / 你今天提交得太多了」
+   这些站内与后端回的字都在里面（码位怎么算的见 FONTS-NOTICE.md），所以不会半楷半黑。
+   用户自己打的正文（#u-body）**故意不套**——子集里没有那些字，混排比统一更难看。 */
+.uhead b,.usend b,#u-note{font-family:"XMasKai",-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  font-weight:400}
+/* SplitText 拆出来的每个字。inline-block 是必须的：inline 元素不可变换，transform 会没反应。 */
+#u-title .sc{display:inline-block;will-change:transform,opacity}
+.uhead b{font-size:16px;letter-spacing:.045em;white-space:nowrap}
 .uback{
   flex:0 0 auto;width:26px;height:26px;border:0;border-radius:50%;background:rgba(255,255,255,.10);
   color:#fff;font-size:16px;line-height:1;cursor:pointer;display:grid;place-items:center
@@ -305,7 +336,7 @@ html.touch #dock .dsep{display:block}
 /* 提示住在**用户要打字的那个位置**——玻璃框里的第一行，光标落点正上方，读起来像 placeholder。
    它是文档流里的一行（不是 absolute）：空着时 display:none 一点都不占地方，
    有字时自然把正文往下顶一行——这样"提示浮在框里"时那种"下面凭空多一块空白"就不会出现。 */
-#u-note{margin:0 0 7px;font-size:13px;line-height:1.4;color:rgba(244,241,232,.8);
+#u-note{margin:0 0 7px;font-size:14px;line-height:1.5;letter-spacing:.03em;color:rgba(244,241,232,.8);
   text-shadow:0 1px 2px rgba(0,0,0,.8);pointer-events:none}
 #u-note:empty{display:none}
 #u-note.tone-bad{color:#ffc0b0}
@@ -319,7 +350,8 @@ html.touch #dock .dsep{display:block}
   display:inline-flex;align-items:center;justify-content:center;
   color:#fff;font:inherit;font-size:14px;font-weight:700;letter-spacing:.02em
 }
-.usend b{position:relative;z-index:2;text-shadow:0 1px 2px rgba(0,0,0,.85),0 0 9px rgba(6,8,15,.92)}
+.usend b{position:relative;z-index:2;font-size:15.5px;letter-spacing:.06em;
+  text-shadow:0 1px 2px rgba(0,0,0,.85),0 0 9px rgba(6,8,15,.92)}
 .usend:active{transform:translateY(1px)}
 .usend[disabled]{opacity:.5;cursor:default;transform:none}
 /* 玻璃框的高度由内容撑开：图片档里 #u-shot 出现，文字档里是 textarea，
@@ -571,8 +603,11 @@ html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-
     </filter>
   </defs></svg>
   <span class="gsheen"></span><span class="grim"></span>
+  <!-- [2026-12-11] 这一屏只剩两个图标按钮（左右排），文案删掉了：
+       读屏靠 aria-label，含义靠图标自己（相机=照片、对话泡=心里话）。
+       两行字与中间那条 .usep 分隔线一起搬进下面的表单屏。 -->
   <div id="umenu">
-    <div class="urow tshadow" id="u-photo" role="button" tabindex="0" aria-label="分享一张照片">
+    <div class="urow" id="u-photo" role="button" tabindex="0" aria-label="分享一张照片">
       <svg class="icon" viewBox="0 0 800 800" aria-hidden="true">
       <g transform="translate(0.000000,800.000000) scale(0.100000,-0.100000)" fill="currentColor" stroke="none">
       <path d="M3057 5758 c-60 -13 -130 -53 -172 -100 -25 -26 -64 -95 -104 -179 l-63 -137 -45 -6 c-25 -3 -114 -6 -197 -6 -174 0 -256 -14 -346 -60 -147 -74 -241 -208 -270 -381 -12 -75 7 -1986 21 -2069 20 -124 116 -259 226 -317 126 -67 110 -66 787 -59 541 7 1207 0 2261 -20 258 -5 322 -4 382 9 153 33 259 111 320 234 l38 77 -1 160 c-1 89 -3 586 -5 1106 l-4 945 -37 75 c-59 122 -160 210 -291 257 -66 24 -88 26 -287 31 -118 2 -223 9 -233 14 -10 5 -26 28 -36 51 -75 174 -132 276 -170 307 -89 70 -58 67 -941 72 -437 3 -812 1 -833 -4z m1679 -143 c32 -19 47 -37 69 -87 61 -139 121 -253 150 -283 l30 -32 215 -7 c118 -4 237 -12 264 -17 124 -23 226 -99 278 -208 l32 -66 3 -995 c2 -547 4 -1024 5 -1060 1 -36 -4 -84 -10 -107 -18 -61 -91 -137 -170 -175 l-67 -33 -345 0 c-190 0 -658 7 -1040 14 -464 9 -890 11 -1282 6 -529 -6 -592 -5 -636 9 -111 37 -181 104 -223 215 -21 54 -21 75 -30 771 -14 1197 -13 1295 9 1367 39 125 97 193 207 245 73 34 187 47 403 48 108 0 150 4 173 15 23 13 45 48 110 180 81 166 104 197 169 224 17 7 288 9 835 6 l809 -6 42 -24z"/>
@@ -583,10 +618,8 @@ html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-
       <path d="M2124 3155 c-5 -16 -9 -82 -9 -145 0 -165 24 -222 111 -261 60 -27 191 -47 354 -53 152 -6 151 -4 -5 30 -80 18 -188 54 -231 77 l-29 16 45 1 c56 2 144 11 149 15 2 2 -10 7 -25 10 -92 18 -139 41 -169 81 -25 36 -35 42 -64 40 -45 -2 -66 28 -95 134 -22 79 -24 83 -32 55z"/>
       </g>
       </svg>
-      <span class="lab"><b>分享一张照片</b></span>
     </div>
-    <i class="usep" aria-hidden="true"></i>
-    <div class="urow tshadow" id="u-text" role="button" tabindex="0" aria-label="写一段心里话">
+    <div class="urow" id="u-text" role="button" tabindex="0" aria-label="写一段心里话">
       <svg class="icon" viewBox="0 0 800 800" aria-hidden="true">
       <g transform="translate(0.000000,800.000000) scale(0.100000,-0.100000)" fill="currentColor" stroke="none">
       <path d="M2620 5771 c-512 -6 -526 -7 -580 -28 -71 -29 -125 -74 -152 -126 -18 -36 -23 -68 -29 -212 -12 -237 -29 -459 -46 -600 -20 -170 -33 -504 -23 -605 13 -135 66 -242 149 -302 42 -30 48 -31 195 -40 83 -5 156 -11 162 -13 7 -2 14 -59 18 -156 10 -202 20 -259 48 -282 29 -24 65 -17 126 25 58 40 117 94 400 367 123 119 227 217 231 219 4 1 11 -95 15 -215 10 -298 23 -478 41 -539 33 -115 117 -198 238 -236 83 -26 218 -29 622 -14 247 10 334 2 405 -34 20 -10 129 -109 241 -220 272 -269 315 -300 411 -300 55 0 94 24 120 73 21 39 23 57 26 227 1 102 5 195 7 207 8 35 35 43 168 53 191 13 281 59 336 172 52 107 55 149 55 903 l1 690 -31 65 c-55 117 -169 201 -318 235 -73 17 -480 41 -867 52 l-246 6 -13 106 c-17 153 -49 309 -70 350 -38 75 -133 137 -246 162 -61 13 -680 18 -1394 10z m1427 -123 c29 -8 83 -59 83 -77 0 -4 -12 -7 -27 -6 -23 0 -29 -5 -31 -28 -3 -23 -8 -28 -23 -24 -24 6 -94 -27 -108 -50 -7 -13 -9 -4 -4 33 4 37 1 61 -11 84 -39 80 3 104 121 68z m-237 -4 c0 -14 -49 -56 -59 -50 -11 7 -15 39 -6 48 7 6 65 8 65 2z m-1723 -32 c8 -5 9 -13 3 -22 -13 -20 -13 -80 0 -80 12 0 13 -27 1 -34 -5 -3 -21 6 -35 19 -31 29 -36 30 -36 11 0 -8 -6 -21 -13 -28 -8 -7 -17 -20 -20 -28 -4 -8 -5 8 -3 35 6 65 23 103 55 120 31 17 32 17 48 7z m1770 -38 c4 -12 -45 -49 -54 -40 -3 3 -2 17 1 31 5 20 12 26 28 23 12 -2 23 -8 25 -14z m708 -564 c448 -14 752 -30 825 -41 120 -19 220 -81 262 -163 29 -56 36 -234 31 -769 -4 -445 -16 -727 -32 -769 -5 -15 -25 -41 -43 -60 -42 -42 -103 -58 -252 -67 -140 -9 -180 -26 -216 -97 -24 -47 -25 -56 -25 -234 0 -102 -4 -191 -8 -197 -5 -7 -24 -13 -43 -13 -32 0 -55 20 -276 235 -196 191 -253 241 -302 265 -94 45 -185 54 -436 44 -352 -15 -536 -12 -602 9 -89 27 -139 79 -159 167 -8 33 -37 548 -59 1040 -15 357 4 453 110 558 59 57 120 81 228 92 116 11 659 11 997 0z m-2549 -831 c8 -14 -11 -33 -25 -25 -11 7 -4 36 9 36 5 0 12 -5 16 -11z m40 -36 c18 -25 18 -63 -1 -63 -8 0 -15 8 -15 18 0 9 -3 27 -6 40 -7 26 4 29 22 5z m-84 -38 c7 -33 -8 -42 -23 -14 -9 17 -8 23 2 30 8 5 15 9 15 9 1 0 4 -11 6 -25z m488 -432 c0 -23 19 -14 59 27 46 48 57 51 36 11 -28 -56 5 -50 98 15 26 19 49 34 52 34 18 0 -36 -67 -112 -140 -85 -82 -155 -131 -169 -118 -8 8 -22 260 -15 273 5 10 51 -81 51 -102z"/>
@@ -602,7 +635,6 @@ html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-
       <path d="M1781 4804 c0 -11 3 -14 6 -6 3 7 2 16 -1 19 -3 4 -6 -2 -5 -13z"/>
       </g>
       </svg>
-      <span class="lab"><b>写一段心里话</b></span>
     </div>
   </div>
   <div id="uform">
@@ -1870,7 +1902,7 @@ document.addEventListener('fullscreenchange', ()=>{
    用户 2026-12-10 说"只要出场动画，出场动画结束之后不要有鼠标悬浮的动画效果"。
    于是这里只剩一次 CSS 过渡，落定后连 will-change 也一起清掉，页面上没有常驻的动画循环。
    prefers-reduced-motion：直接给终态，不演（§12.4）。
-   prefers-reduced-motion：直接给终态，不演（§12.4）。
+   [2026-12-11] 挂载点从菜单两行文案换成表单标题 #u-title（菜单只剩图标了），所以多了 setText()。
    =========================================================================== */
 const SplitText = (function(){
   const DUR = 1.25, STAG = 0.05, EASE = 'cubic-bezier(.215,.61,.355,1)';
@@ -1908,7 +1940,18 @@ const SplitText = (function(){
                        (DUR + cs.length * STAG) * 1000 + 120);
   }
 
-  return { reveal };
+  /* 文案会变动的元素（现在是表单标题）必须走这里换字：直接赋 textContent 会把拆好的
+     .sc span 全部冲掉，而 __chars 仍指着那批已离开文档的旧节点 —— 下一次 reveal 就会
+     演在一堆空气上，新文字反而瞬间出现。顺手把缓存作废，让 chars() 重新拆。
+     同一句话不重拆：重拆 = 那一行字会先跳一下。 */
+  function setText(b, txt){
+    if (b.__chars && b.textContent === txt) return b;
+    b.textContent = txt;
+    b.__chars = null;
+    return b;
+  }
+
+  return { reveal, setText };
 })();
 
 /* ===========================================================================
@@ -2301,7 +2344,9 @@ requestAnimationFrame(loop);
   const note = $('u-note');
   const fileEl = $('ufile'), send = $('u-send'), sendTxt = $('u-send-t'), back = $('u-back');
   const API = (Q.get('api') || X.apiBase || '/api').replace(/\/+$/, '');
-  const photoLab = $('u-photo').querySelector('.lab b'), textLab = $('u-text').querySelector('.lab b');
+  /* 菜单两行的 .lab b 已经删掉（这一屏只剩图标），所以原来这里的
+     photoLab / textLab 两个引用一起去掉——留着就是 querySelector 拿到 null，
+     再传进 SplitText.reveal 直接把 open() 抛死。 */
 
   let kind = null, picked = null, busy = false, limits = null, shotUrl = '';
   bodyEl.addEventListener('input', () => { if (note.textContent) say(''); });   // 手一动，提示就让位给字
@@ -2337,8 +2382,9 @@ requestAnimationFrame(loop);
     panel.classList.add('open'); upl.classList.add('open');
     upl.setAttribute('aria-expanded', 'true');
     showMenu();
-    /* 菜单两行逐字进场（SplitText 的 rise）：弹窗每次打开都重演一次 */
-    SplitText.reveal(photoLab); SplitText.reveal(textLab);
+    /* 这一屏的进场整个交给 CSS：两个图标按钮各自淡入 + 上浮、左右错开 80ms
+       （#umenu .urow 那条 transition + no-preference 里的初始态）。
+       原来在这里调 SplitText.reveal(两行文案)，文案搬走后挪到 showForm 的标题上。 */
     if (window.glassSync) window.glassSync(panel);   // 动画开始前按当前尺寸把位移图坐实
     readLimits();
   }
@@ -2358,9 +2404,15 @@ requestAnimationFrame(loop);
   }
   function showMenu(){ form.classList.remove('on'); menu.style.display = ''; }
   function showForm(k){
+    /* fresh = 这一次是"从菜单走进来"。逐字进场只在走进来时演，
+       报错之类的重复调用（已经在这一屏里再 showForm 一次）不重演，不然字会跳。 */
+    const fresh = !form.classList.contains('on');
     kind = k;
     menu.style.display = 'none'; form.classList.add('on');
-    title.textContent = k === 'image' ? '分享一张照片' : '写一段心里话';
+    const t = k === 'image' ? '分享一张照片' : '写一段心里话';
+    const changed = title.textContent !== t;          // 要在 setText 之前问
+    SplitText.setText(title, t);
+    if (fresh || changed) SplitText.reveal(title);
     bodyEl.style.display = k === 'image' ? 'none' : '';
     /* 修一个 bug：预览图以前只由 "选完图那一刻" 加 .on，切到文字档时没人摘掉它，
        于是"选了图没送 → 再点写一段心里话"框里还挂着那张图。
