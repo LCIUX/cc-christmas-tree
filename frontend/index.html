@@ -253,7 +253,7 @@ html.touch #dock .dsep{display:block}
 .uback:active{background:rgba(255,255,255,.2)}
 /* 预览底板：图按原比例居中放在深色托上。托比图大出来的那几像素边是故意的——
    横图/竖图/方图都完整可见，不需要靠裁切去凑一个整齐的外框。 */
-#u-shot{position:relative;margin:0 0 8px;padding:6px;border-radius:12px;
+#u-shot{position:relative;margin:0;padding:6px;border-radius:12px;
   display:none;place-items:center;min-height:96px;background:rgba(0,0,0,.30);
   box-shadow:0 0 0 1px rgba(255,255,255,.18)}
 /* 预览图右上角的红色叉叉：只在有图时出现（跟着 #u-shot.on 走，不用 JS 管显隐）。
@@ -273,7 +273,10 @@ html.touch #dock .dsep{display:block}
    现在由 max-width/max-height 夹住、宽高自动按比例走：整张全在，一像素都不少。 */
 #u-shot img{display:block;width:auto;height:auto;max-width:100%;
   max-height:min(58vh,320px);object-fit:contain;border-radius:8px}
-.ubox{position:relative;margin:0 2px 10px;padding:10px 12px 26px;border-radius:16px;min-height:132px}
+/* 内边距四边对齐（原来底部留了 26px 给"贴在框底的那行提示"——提示已经不在那儿了，
+   那 26px 就变成用户说的"图片下方一大块空白"）。
+   min-height 也去掉：文字档的高度由 textarea 自己撑，图片档由预览图撑。 */
+.ubox{position:relative;margin:0 2px 10px;padding:12px;border-radius:16px}
 /* 写字的地方透明地躺在玻璃上——边框、圆角、内发光全是 .glass/.grim 的，
    所以这里一个 border 都不写，也就没有"聚焦变黄边"这回事。 */
 #u-body{
@@ -282,14 +285,12 @@ html.touch #dock .dsep{display:block}
   user-select:text;-webkit-user-select:text;touch-action:auto;padding:0;margin:0
 }
 #u-body::placeholder{color:rgba(244,241,232,.34)}
-/* 提示住在**用户要打字的那个位置**——框内左上、光标落点那一行，读起来就像 placeholder。
-   以前贴在框底，眼睛要往下找半天。有提示时把正文整体下移一行（.has-note），
-   所以已经写了内容再报错，提示也不会压在字上。 */
-#u-note{position:absolute;left:14px;right:14px;top:11px;bottom:auto;margin:0;
-  font-size:13px;line-height:1.4;color:rgba(244,241,232,.8);
+/* 提示住在**用户要打字的那个位置**——玻璃框里的第一行，光标落点正上方，读起来像 placeholder。
+   它是文档流里的一行（不是 absolute）：空着时 display:none 一点都不占地方，
+   有字时自然把正文往下顶一行——这样"提示浮在框里"时那种"下面凭空多一块空白"就不会出现。 */
+#u-note{margin:0 0 7px;font-size:13px;line-height:1.4;color:rgba(244,241,232,.8);
   text-shadow:0 1px 2px rgba(0,0,0,.8);pointer-events:none}
-.ubox.has-note #u-body{padding-top:22px}
-.ubox.has-note #u-shot{margin-top:22px}
+#u-note:empty{display:none}
 #u-note.tone-bad{color:#ffc0b0}
 #u-note.tone-ok{color:var(--gold)}
 .ufoot{display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:2px 6px 2px}
@@ -611,12 +612,12 @@ html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-
     </filter>
   </defs></svg>
       <span class="gsheen"></span><span class="grim"></span>
+      <p id="u-note" role="status" aria-live="polite"></p>
       <textarea id="u-body" rows="5" maxlength="300" aria-label="心里话"></textarea>
       <div id="u-shot">
         <img id="u-shot-img" alt="">
         <button id="u-clear" type="button" aria-label="移除这张图">&#10005;</button>
       </div>
-      <p id="u-note" role="status" aria-live="polite"></p>
     </div>
     <div class="ufoot">
       <!-- [2026-12-10] 送出键改成和左边三个按钮、上传珠、弹窗同一块玻璃：
@@ -2233,8 +2234,7 @@ requestAnimationFrame(loop);
     if (kind === 'image' && !(tone === 'tone-bad' && msg)) msg = '';
     if (kind === 'image' && msg) dropShot();
     note.textContent = msg || '';
-    note.className = tone || '';
-    box.classList.toggle('has-note', !!msg);        // 有提示就把正文下移一行，别叠在一起
+    note.className = tone || '';                    // :empty 自己负责"没话就消失"
     if (window.glassSync) window.glassSync(box);    // 框的高度可能变，位移图跟着重算
   };
   const bad = (msg) => { say(msg, 'tone-bad'); };
