@@ -48,12 +48,20 @@ body{
 @font-face{font-family:"GreatVibes";src:url("assets/fonts/great-vibes.woff2") format("woff2");font-weight:400;font-display:block}
 .flower{font-family:"XMasFlower",cursive}
 
-/* 全屏固定 canvas（星野/雪/树/粒子都在这一张上，§4 过渡丝滑点的实现基础） */
-/* v1.8：底下多一张 WebGL 画布放「星河树」，2D 那张叠在它上面继续画拼字/烟花/祝福语。
-   GL 可用时 2D 不再铺不透明底色（见 .hasgl），否则整棵 WebGL 树会被 2D 的底色糊住。 */
+/* 两张画布：#gl 是 WebGL2（树、星云、照片、散字全在里面），#sky 只剩一件活——
+   放大那张照片的 2×DPR 高清层（GL 的离屏缓冲只有画布的 20%~35%，直接放大会糊，v2.3）。
+   2026-12-10 起 2D 兜底整条删除：#sky 不再画星野/雪/树/粒子，也就没有"谁盖住谁"。 */
 #gl{position:fixed;inset:0;width:100%;height:100%;z-index:0;display:block;pointer-events:none}
 #sky{position:fixed;inset:0;width:100%;height:100%;z-index:1;display:block;pointer-events:none}
-.hasgl #sky{background:transparent}
+/* GL 一直起不来时屏幕上唯一的一句话。样式刻意朴素：它出现在"这页画不出东西"的时候，
+   不该长得像内容的一部分。文字用 \n 分行，所以留了 white-space:pre-line。 */
+#glmsg{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:40;
+  max-width:min(78vw,420px);padding:16px 18px;border-radius:16px;
+  background:rgba(10,13,24,.72);border:1px solid rgba(255,255,255,.14);
+  color:#f4f1ea;font-size:14.5px;line-height:1.75;letter-spacing:.02em;text-align:center;
+  white-space:pre-line;opacity:0;visibility:hidden;
+  transition:opacity .3s ease,visibility 0s linear .3s;pointer-events:none}
+#glmsg.on{opacity:1;visibility:visible;transition:opacity .3s ease,visibility 0s}
 
 /* ---- §12.3 文字可读性：四档 scrim + 阴影 ---- */
 .tshadow{text-shadow:0 1px 2px rgba(0,0,0,.55),0 0 12px rgba(6,8,15,.85)}
@@ -583,29 +591,16 @@ html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-
 <script>
 "use strict";
 /* ===========================================================================
-   粒子引擎（§2/§6/§13）：单 canvas + 单 rAF + 时间插值 + 对象池
+   页面侧的引擎（§2/§6/§13）：单 rAF + 时间插值 + 一条 GL 渲染路径。
+   配色常量 COL 以前是给 2D 精灵表用的（星野/雪/树/拼字），随 2D 兜底一起删了——
+   树、星云、丝带的颜色现在只在 assets/tree-gl.js 的调色板里。
    =========================================================================== */
 const X = window.XMAS || {};
-const COL = {
-  bg:[6,8,15], dust:[223,175,114], starCool:[232,237,251],
-  warm:[237,224,220], cool:[227,210,230], spark:[255,243,230], gold:[233,196,106]
-};
-const Q = new URLSearchParams(location.search);   // 调试参数：?stage=&grade=&hold=&only=
+const Q = new URLSearchParams(location.search);   // 调试参数：?mode=&morph=&split=&gldebug=&noptr=
 const reduce = matchMedia('(prefers-reduced-motion:reduce)').matches && X.enable?.reducedMotion !== 'force';
 
-/* §5.2 三档：主自变量是"采样步长 × 光点半径"，不是点数上限（spike 实测：
-   step 3px 时只有 1698 个候选点，2400 的上限根本撞不到；决定粒子感的是比值）
-   - A 首选：点密、光点小 → 星点感强且可读
-   - B 掉帧退路：点疏、光点略大 → 更亮更省
-   - C 兜底：一次只汇聚一个字
-   step 单位=逻辑px，r=光点半径@逻辑px（含 3σ 光晕），cap=抽稀上限 */
-const GRADE = {
-  // 62vw / 字号≈114px 实测：step2.0→1242 点、1.6→2188、2.4→791、3.2→566
-  A: { step: 2.0, cap: 1300, r: 1.30, alpha: 0.48, perChar:false },
-  B: { step: 2.6, cap: 1300, r: 1.95, alpha: 0.72, perChar:false },
-  C: { step: 2.6, cap: 1300, r: 1.95, alpha: 0.78, perChar:true  }
-};
-const GD = () => GRADE[(X.wordGrade||'A').toUpperCase()] || GRADE.A;
+/* 2D 拼字的三档（GRADE/GD）随兜底一起删了：散字现在只由 GL 运行时采样，
+   粗细/密度看 content.js 的 morph.step / morph.charPx / letterFit() 里的 budget。 */
 
 /* ---------- 尺寸与 DPR（§6：DPR 锁 2） ---------- */
 const cv = document.getElementById('sky'), ctx = cv.getContext('2d');
@@ -634,52 +629,15 @@ function resize(){
   document.documentElement.classList.toggle('touch', SPLIT);   // [v2.8] 手机端才显示横屏按钮
   cv.width = Math.round(W*DPR); cv.height = Math.round(H*DPR);
   ctx.setTransform(DPR,0,0,DPR,0,0);
-  layout(); sprites(); buildAll();
+  layout();
   if (GL) { GL.setViewport(W, H); GL.resize(); const p = SPLIT ? SPLITP() : null;
             GL.setFocusBox(p ? p.box[0] : 0.92, p ? p.box[1] : 0.70); }
   /* [v2.9] 窗口尺寸变了：照片墙的列宽/张数是按旧墙算的，漂超过 60px 就重建（墙宽 = 横向带宽） */
   if (WALL.built && Math.abs((WALL_BAND.r - WALL_BAND.l) * W - WALL.wallW) > 60) wallBuild(true);
 }
-/* ---------- 精灵预渲染（§13：主循环只 drawImage） ---------- */
-function makeSprite(c, r, soft){
-  const R = Math.max(2, Math.ceil(r*3)), s = document.createElement('canvas');
-  s.width = s.height = R*2;
-  const g = s.getContext('2d');
-  const grd = g.createRadialGradient(R,R,0,R,R,R);
-  const rgb = c.join(',');
-  grd.addColorStop(0, `rgba(${rgb},1)`);
-  grd.addColorStop(0.35, `rgba(${rgb},${soft?0.35:0.55})`);
-  grd.addColorStop(1, `rgba(${rgb},0)`);
-  g.fillStyle = grd; g.beginPath(); g.arc(R,R,R,0,7); g.fill();
-  s.__r = R; return s;
-}
-let SP = {};
-function sprites(){
-  // §6.0/§6.2：亮部要"极小而极亮"，全画面亮像占比目标 1%–2.5% → 星点半径压小
-  SP.starC = makeSprite(COL.starCool, 0.62*DPR, true);
-  SP.starW = makeSprite(COL.dust,   0.75*DPR, true);
-  SP.treeA = makeSprite(COL.warm,   2.2*DPR);
-  SP.treeB = makeSprite(COL.cool,   2.2*DPR);
-  SP.gold  = makeSprite(COL.gold,   1.25*DPR);
-  SP.snow  = makeSprite([240,244,255], 0.95*DPR, true);
-  SP.word  = makeSprite(COL.spark,  GD().r*DPR);
-  SP.wordW = makeSprite(COL.warm,   GD().r*DPR);
-  SP.starBig = makeSprite(COL.spark, 5.2*DPR);
-}
 
-/* ---------- 对象池 ---------- */
-const POOL_MAX = 2600;
-const P = [];                                    // 所有活动粒子共用一个池
-function pool(){
-  for (const p of P) p.dead = true;
-}
-function get(){
-  for (const p of P) if (p.dead) { p.dead=false; return p; }
-  if (P.length < POOL_MAX) { const p = {dead:false}; P.push(p); return p; }
-  return null;
-}
-function spawn(x,y,t){ const p=get(); if(!p) return null;
-  p.x=x; p.y=y; p.vx=0; p.vy=0; p.tx=x; p.ty=y; p.a=1; p.life=1; return p; }
+
+
 
 /* ---------- 场景几何（§6.2 定标） ---------- */
 let G = {};
@@ -731,269 +689,36 @@ function layout(){
   /* §6.2 定标 + v1.6 修正：参考片里树的宽高比≈0.83（21%×43% 是在 16:9 画面上量的），
      我之前把它当"占屏宽 30%、占屏高 52%"直接用，竖屏上得到 0.27 的尖塔——太瘦。
      这里按"矮胖一点、但不撑破竖屏"取中：宽 = SW 的 46%，高 = H 的 46%。 */
-  G.treeW   = Math.min(SW * 0.62, H * 0.33);
-  G.treeH   = H * 0.40;
-  G.treeTop = H * 0.17;
-  G.treeBot = G.treeTop + G.treeH;
-  G.cx      = W * 0.5;
-  G.dustCy  = H * 0.56;
-  G.dustRx  = SW * 0.66; G.dustRy = H * 0.22;
-  G.word    = { w: SW * 0.62, h: Math.min(H * 0.24, SW * 0.30), y: H * 0.42 };
-  G.star    = { r: G.treeW * 0.09 };
+  /* 2D 那套树/尘盘/拼字几何（treeW、treeH、treeTop、dustRx、word、star）随兜底删掉了：
+     树现在只活在世界坐标 + 相机里，尺寸由 assets/tree-gl.js 定，页面不再自己算一遍。
+     SW 留着——它是"版心"，分栏判定和 __dbg 都读。 */
+  G.SW = SW;
 }
 
-/* ---------- 星野（§6-1） ---------- */
-let stars=[];
-function buildStars(){
-  stars = [];
-  const n = 350;
-  for (let i=0;i<n;i++){
-    stars.push({ x:Math.random()*W, y:Math.random()*H, z:0.3+Math.random()*0.7,
-      r:0.5+Math.random()*1.2, ph:Math.random()*6.28, sp:0.6+Math.random()*1.8,
-      warm:Math.random()<0.42 });
-  }
-}
+/* ---------- 这里原来是一整段 2D 场景（2026-12-10 删除） ----------
+   buildStars/drawStars、buildDust/drawDust、buildTree/drawTree/topper、buildSnow/drawSnow、
+   sampleWord/wordCenter、SLEIGH_FILL/outlineTargets、对象池 P 与弹簧——
+   全是"没有 WebGL 就页面自绘一棵螺旋树 + 用粒子拼字"那套兜底的零件。
+   如今树、金色底座盘、星云照片、散字只有一条实现：assets/tree-gl.js 的 WebGL2 运行时。
+   要看旧实现：git show 7069cf9:frontend/index.html
 
-/* ---------- 暖金旋涡尘盘（§6-6；v1 的氛围主角）离屏一次 + 整层旋转 ---------- */
-let dustLayer=null;
-function buildDust(){
-  const w = Math.round(W*DPR), h = Math.round(H*DPR);
-  dustLayer = document.createElement('canvas'); dustLayer.width=w; dustLayer.height=h;
-  const g = dustLayer.getContext('2d');
-  g.setTransform(DPR,0,0,DPR,0,0);
-  g.globalCompositeOperation='lighter';
-  const N = 900;
-  for (let i=0;i<N;i++){
-    // 椭圆环带：半径按 (0.35..1.05) 分布，中心密、外缘疏；再加螺旋扰动
-    const t = Math.random()*6.2832;
-    const k = 0.58 + Math.pow(Math.random(),0.9)*0.62;
-    const spir = Math.sin(t*3 + k*4)*0.06;
-    const rx = G.dustRx*(k+spir), ry = G.dustRy*(k*0.92+spir*0.5);
-    const x = G.cx + Math.cos(t)*rx, y = G.dustCy + Math.sin(t)*ry;
-    if (x<-10||x>W+10||y<-10||y>H+10) continue;
-    const a = (0.07 + Math.random()*0.34) * (1.26 - k*0.60);
-    const r = (0.6 + Math.random()*1.7);
-    const c = Math.random()<0.18 ? COL.spark : COL.dust;
-    g.globalAlpha = a;
-    const s = makeSprite(c, r*DPR, true), R = s.__r;
-    g.drawImage(s, x*DPR-R, y*DPR-R);
-  }
-  g.globalAlpha=1;
-}
-
-/* ---------- 发光螺旋树（§6-2 + §6.2） ----------
-   v1.6 重做：并排对 `contact_v1.jpg` 后发现参考片的树是**3–4 圈发光螺旋丝带**
-   （圈之间有明显暗缝），而我先前写成"均匀锥体闪粉"→ 变成一整坨三角。
-   改法：粒子沿锥面螺线铺开、径向只留 ±2.6px 抖动，靠"圈"本身形成亮带与暗缝。 */
-let tree=[];
-function buildTree(){
-  tree = [];
-  /* 关键定标（对 v8 对比图量出来的）：参考片不是一条"开口弹簧"，而是
-     **很多圈近乎闭合的椭圆摞成三角**。判据：单圈椭圆高 2·SQUASH·r 必须 ≥ 螺距 treeH/TURNS，
-     否则圈与圈之间有暗缝 → 读成正弦波。
-       3–4 圈：螺距 84–99px，底部椭圆高才 77px → 全程开口（我之前的错）
-       9 圈：  螺距 38px，r>59 的每一圈都闭合 → 底部密成一整片亮，顶部仍看得见分层 ✓ */
-  const N = 1900, TURNS = 9, SQUASH = 0.30;
-  for (let i=0;i<N;i++){
-    const v = Math.pow(Math.random(), 0.80);              // 0 顶 → 1 底，底部略密
-    const th = v * TURNS * 6.2832;
-    const rad = G.treeW * 0.5 * Math.pow(v, 0.92);
-    const ang = th + (Math.random()-0.5) * 0.05;          // 绕圈的抖动（小，保住连续丝带）
-    const rr  = rad + (Math.random()-0.5) * (3.2 + 7.0*v);  // 绳粗：上细下粗
-    const crest = Math.pow(Math.max(0, -Math.sin(ang)), 1.5);   // 亮在每圈的**上弧**
-    tree.push({ x: G.cx + Math.cos(ang) * rr,
-      y: G.treeTop + v * G.treeH + Math.sin(ang) * rr * SQUASH + (Math.random()-0.5) * 2.0,
-      rr, ang, u:v, crest, ph:Math.random()*6.28, haze:0,
-      light: Math.random() < 0.045 });
-  }
-  // 圈内微尘：把锥体内部垫一层很淡的闪粉（参考片的三角不是空心线圈）
-  for (let i=0;i<520;i++){
-    const v = Math.random(), rad = G.treeW*0.5*Math.pow(v,0.92)*Math.sqrt(Math.random());
-    const ang = Math.random()*6.2832;
-    tree.push({ x: G.cx + Math.cos(ang)*rad,
-      y: G.treeTop + v*G.treeH + Math.sin(ang)*rad*0.30,
-      rr:rad, ang, u:v, crest:0, ph:Math.random()*6.28, haze:1, light:false });
-  }
-}
-
-/* ---------- 树顶星 ---------- */
-/* 树顶星：2D 伪旋转/缩放后顶点位置（apex 半径→0，只剩纵向缩放） */
-const topper = ()=>({ x:G.cx, y:(G.treeTop + G.treeH*0.5) - G.treeH*0.5*ORB.z - G.treeH*0.015 });
-
-/* ---------- 雪（§6-5：3 层视差） ---------- */
-let snow=[];
-function buildSnow(){
-  snow = [];
-  const layers = [{n:60,r:2.2,s:70},{n:60,r:1.6,s:45},{n:60,r:1.1,s:26}];
-  layers.forEach((L,li)=>{ for(let i=0;i<L.n;i++) snow.push({
-    x:Math.random()*W, y:Math.random()*H, r:L.r, v:L.s, sway:Math.random()*6.28,
-    sw:0.6+Math.random()*1.2, z:0.35+li*0.3 }); });
-}
-
-/* ---------- 拼字目标点阵（§5.1：必须等字体就绪） ---------- */
-let wordPts = null, wordFontReady = false;
-function sampleWord(text, grade, yShift){
-  const G0 = GRADE[(grade||'A').toUpperCase()] || GRADE.A;
-  const box = G0.perChar
-      ? { w: G.SW*0.46, h: Math.min(H*0.46, G.SW*0.52) }
-      : { w: G.word.w, h: G.word.h };
-  const cw = Math.max(160, Math.round(box.w)), ch = Math.max(120, Math.round(box.h));
-  const off = document.createElement('canvas'); off.width = cw*DPR; off.height = ch*DPR;
-  const g = off.getContext('2d');
-  g.setTransform(DPR,0,0,DPR,0,0);
-  const fam = wordFontReady ? '"XMasTitle",serif' : '-apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
-  g.fillStyle = '#fff';
-  g.textAlign='center'; g.textBaseline='middle';
-  let size = G0.perChar ? ch*0.8 : Math.min(ch*0.9, cw/(text.length*1.08));
-  g.font = `400 ${Math.round(size)}px ${fam}`;
-  g.fillText(text, cw/2, ch/2);
-  const d = g.getImageData(0,0,off.width,off.height).data;
-  const step = Math.max(1, Math.round(G0.step*DPR));
-  const cap = G0.cap;
-  const pts=[];
-  for (let y=0;y<off.height;y+=step)
-    for (let x=0;x<off.width;x+=step){
-      if (d[(y*off.width+x)*4+3] > 128){
-        // 取格内最亮像素中心，比格中心更贴笔画
-        let bx=x,by=y,bv=-1;
-        for (let j=0;j<step && y+j<off.height;j++)
-          for (let i=0;i<step && x+i<off.width;i++){
-            const v = d[((y+j)*off.width+(x+i))*4+3];
-            if (v>bv){bv=v;bx=x+i;by=y+j;}
-          }
-        pts.push([bx,by,bv/255]);
-      }
-    }
-  // 均匀抽稀到上限
-  for (let i=pts.length-1;i>0;i--){ const j=(Math.random()*(i+1))|0; [pts[i],pts[j]]=[pts[j],pts[i]]; }
-  const use = pts.slice(0, cap);
-  const ox = (W-cw)/2;
-  const oy = (G0.perChar ? H*0.42-ch/2 : G.word.y-ch/2) + (yShift||0);   // v2.1：多行时按行偏移
-  return { pts: use.map(p=>[p[0]/DPR+ox, p[1]/DPR+oy, p[2]]),
-           raw: pts.length, used: use.length, box:{cw,ch,ox,oy} };
-}
-
-/* [v2.5] 分栏时 2D 的字也要"缩"：GL 那边是 u_textScale 一个乘法，这里没有uniform，
-   就把每个目标点绕字块中心缩放、精灵尺寸一起缩。中心按 pts 的实际包围盒求，
-   缓存挂在数组上——换词/换屏时数组是新建的，缓存自然失效。 */
-function wordCenter(){
-  const a = (word2D && word2D.pts) || (wordPts && wordPts.pts);
-  if (!a || !a.length) return [W / 2, H * 0.42];
-  if (!a.__c){ let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
-    for (const q of a){ if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; }
-    a.__c = [(x0 + x1) / 2, (y0 + y1) / 2]; }
-  return a.__c;
-}
-
-/* ---------- 雪橇（§6-4：白色粒子线描轮廓，内部不填充） ---------- */
-/* 雪橇（§6.0：道具一律"白色粒子线描轮廓"）。
-   做法：把剪影**填充**到离屏 canvas，再自动提取轮廓像素当目标点——
-   填充形状比手画线描稳定得多，而取出来的正好是"线描"效果。
-   草图坐标 240×120，x 向右为前进方向。前面三颗流星 = 鹿队的替代暗示（v2 里雪橇也是随彗尾出现）。 */
-const SLEIGH_FILL = [
-  // 车身（月牙形小船）
-  "M30,42 C14,58 16,86 44,94 C78,102 108,90 114,70 C110,84 86,92 60,89 C36,86 26,70 30,42 Z",
-  // 靠背卷花
-  "M36,44 C26,24 46,12 60,22 C52,26 44,26 42,36 C48,40 56,42 64,44 C56,50 44,50 36,44 Z",
-  // 滑轨（细长弧 + 前端上翘）
-  "M16,102 C46,116 96,112 122,96 C127,93 124,86 119,89 C95,104 47,107 19,95 C13,93 10,99 16,102 Z",
-  // 车头小卷
-  "M120,90 C130,84 132,74 126,68 C124,76 120,82 114,86 Z",
-  // 三颗流星（在前方拉出一条斜线，替代鹿队）
-  "M150,52 C160,50 172,47 182,44 C172,49 160,53 150,55 Z",
-  "M168,74 C180,72 194,69 206,66 C194,72 180,76 168,77 Z",
-  "M186,34 C200,32 216,29 230,26 C216,33 200,37 186,38 Z"
-];
-function outlineTargets(scale, cx, cy){
-  G.sledW = scale; G.sledY = cy;
-  const BW=240, BH=120, k=scale/BW;
-  const off=document.createElement('canvas'); off.width=BW*DPR; off.height=BH*DPR;
-  const g=off.getContext('2d'); g.setTransform(DPR,0,0,DPR,0,0);
-  g.fillStyle='#fff';
-  for (const d of SLEIGH_FILL){ try{ g.fill(new Path2D(d)); }catch(_){} }
-  const dm=g.getImageData(0,0,off.width,off.height).data;
-  const A=(x,y)=> (x<0||y<0||x>=off.width||y>=off.height) ? 0 : dm[(y*off.width+x)*4+3];
-  const pts=[];
-  for (let y=1;y<off.height-1;y++)
-    for (let x=1;x<off.width-1;x++){
-      if (A(x,y) < 120) continue;
-      // 只留轮廓：四邻里有透明 = 边缘
-      if (A(x+1,y)<120 || A(x-1,y)<120 || A(x,y+1)<120 || A(x,y-1)<120)
-        pts.push([cx + (x/DPR - BW/2)*k, cy + (y/DPR - BH/2)*k*0.92, 1]);
-    }
-  // 抽稀到"线描点距 2.6 逻辑px"，并打乱避免与粒子顺序相关
-  const gap = 2.6, out=[], grid=new Map();
-  for (const p of pts){
-    const key = Math.floor(p[0]/gap)+','+Math.floor(p[1]/gap);
-    if (!grid.has(key)){ grid.set(key, p); out.push(p); }
-  }
-  for (let i=out.length-1;i>0;i--){ const j=(Math.random()*(i+1))|0; [out[i],out[j]]=[out[j],out[i]]; }
-  return out;
-}
-
-/* ---------- 构建全部几何 ---------- */
-function buildAll(){
-  buildStars(); buildDust(); buildTree(); buildSnow();
-  if (X.titleWord) { /* 点阵在字体就绪后再采（§5.1） */ }
-}
+/* 手写标题字体是否就绪。以前它决定"拼字用真字体还是系统字体采样点阵"，
+   现在采样全在运行时里做（applyText → GL.setText），这里只剩一件事：
+   让 loadFonts() 知道字体到没到，好决定什么时候放行开场。 */
+let wordFontReady = false;
 
 /* ===========================================================================
    状态机（§4.1）
+   2026-12-10：chain 开场（散星→雪橇→树→拼字，靠 SM.targets + 弹簧把粒子拉成字和雪橇轮廓）
+   整块删除——它是纯 2D 的东西，而默认开场早就是 grow。SM 现在只记"开场演到哪一步"，
+   glTick 把它翻成 uniform。
    =========================================================================== */
-const SM = {
-  state:'idle', t0:0, stageStart:0, progress:0, hold:false,
-  targets:null, targetKind:'none',
-  audioUnlocked:false, motionAsked:false
-};
-const stages = ['sparks','sledge','tree','word'];      // 仅 chain 模式会走这条链（v1.9）
-function stageDur(s){ return (X.intro?.stageMs?.[s]) || 3000; }
+const SM = { state:'idle', stageStart:0 };      // idle → grow → ready
 
-function setTarget(kind){
-  SM.targetKind = kind;
-  /* 换幕要清掉粒子的"游离落点"缓存：sledge 用的是 __o，word 用的是 __s，
-     两边都只拿 `p.__b === undefined` 当"没初始化"的判据，于是上一幕留下的 __b 会让这一幕
-     跳过初始化、读到自己那个从没赋值的字段 → NaN → 坐标中毒（这些粒子直接消失）。
-     现场：chain 模式进 word 幕时 __dbg.bad 恰好等于"活粒子数 − 目标点数"（1400−1108=292），
-     拼字因此缺了尾巴上一小片，看着就是"名字卡死/不成形"。 */
-  for (const q of P){ q.__b = undefined; q.__o = undefined; q.__s = undefined; q.spark = 0; }
-  if (kind==='sparks'){ SM.targets = null; }
-  else if (kind==='sledge'){ SM.targets = outlineTargets(Math.min(G.SW*0.92, 358), W*0.5, H*0.40); }
-  else if (kind==='tree'){ SM.targets = null; }                    // 树不用弹簧，直接按几何画
-  else if (kind==='word'){ ensureWord(); SM.targets = wordPts?wordPts.pts:null; }
-
-}
-function ensureWord(){
-  if (!wordPts) wordPts = sampleWord(X.titleWord || '听听', X.wordGrade || 'A');
-  return wordPts;
-}
-function start(){
-  if (SM.state!=='idle') return;
-  seed(1400);                                   // 散星这一幕才播种
-  SM.state = stages[0]; SM.t0 = performance.now(); SM.stageStart = SM.t0;
-  setTarget(SM.state);
-}
-function advance(now){
-  const i = stages.indexOf(SM.state);
-  if (i<0) return;
-  const dur = stageDur(SM.state) * (SM.fast?0.28:1);
-  if (now - SM.stageStart >= dur){
-    const next = stages[i+1];
-    if (!next){ finishIntro(now); return; }
-    SM.state = next; SM.stageStart = now; SM.fast=false; setTarget(next);
-  }
-}
-function finishIntro(now){
-  SM.state='ready'; SM.stageStart = now||performance.now();
-  document.getElementById('corner').classList.add('on');
-  SM.targets = null; SM.targetKind = 'dissolve';
-}
-/* 直接落到终态：树已经长好，不播任何开场动画。
-   与 finishIntro 的差别：这里不 seed 粒子（池子是空的，没有东西要 dissolve）。 */
+/* 直接落到终态：树已经长好，不播任何开场动画。 */
 function goDirect(){
   SM.state = 'ready'; SM.stageStart = performance.now();
-  SM.targets = null; SM.targetKind = 'none';
   document.getElementById('corner').classList.add('on');
-  if (GL) GL.setIntro(1);              // 不播螺旋生长，第一帧就是终态
 }
 /* ---------- 开场：树自底向上螺旋生长，同时相机绕树转一整圈后落回定标机位 ----------
    生长本身是着色器里现成的那套（u_intro：底座盘先铺开 → 粒子按高度自下而上显现并带螺旋
@@ -1004,11 +729,9 @@ const GROW_TURNS = (X.intro?.growTurns != null ? X.intro.growTurns : 1);
 const GROW_SWEEP = Math.PI * 2 * GROW_TURNS;
 let growP = 1;                          // 生长进度：1 = 已经长完
 const sstep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-const growFront = () => sstep(0.14, 0.78, growP) * 1.07;          // 与着色器同一条生长前沿（0 底 → 1 顶）
 const growYaw = () => -GROW_SWEEP * (1 - sstep(0, 1, growP));     // 相机从 -SWEEP 转到 0，与松手自转同向
 function goGrow(){
   SM.state = 'grow'; SM.stageStart = performance.now(); growP = 0;
-  SM.targets = null; SM.targetKind = 'none';
 }
 function finishGrow(now){
   SM.state = 'ready'; SM.stageStart = now || performance.now(); growP = 1;
@@ -1020,256 +743,137 @@ function growTick(now){
   growP = Math.min(1, (now - SM.stageStart) / GROW_MS);
   if (growP >= 1) finishGrow(now);
 }
-function fastForward(){
-  SM.fast = true;
-  const i = stages.indexOf(SM.state);
-  if (i>=0 && i<stages.length-1){ SM.state = stages[i+1]; SM.stageStart = performance.now(); setTarget(SM.state); }
-  else finishIntro();
-}
+
 
 /* ===========================================================================
    渲染
+   2D 那一路（drawStars/drawDust/drawTree/drawSnow/drawPool/spring + degrade 降级计数）
+   已随兜底删除；#sky 上现在只画"放大照片的高清层"（drawFocusOverlay）。
    =========================================================================== */
 let last = performance.now(), fps = 60, acc=0, frames=0, dtMax=0, dbgAt=0;
-let degrade = 0, g_textDim = 1;
-
-function drawStars(t){
-  ctx.globalCompositeOperation='lighter';
-  const dens = degrade>1 ? 0.55 : 1;
-  for (let i=0;i<stars.length;i++){
-    if (i>(stars.length*dens)) break;
-    const s = stars[i];
-    const tw = 0.45 + 0.55*Math.abs(Math.sin(t*0.001*s.sp + s.ph));
-    ctx.globalAlpha = tw*0.24*s.z;
-    const sp = s.warm?SP.starW:SP.starC, R=sp.__r;
-    ctx.drawImage(sp, s.x - W*0.02*(1-s.z) - R/DPR, s.y - R/DPR + s.r, s.width/DPR, s.height/DPR);
-  }
-  ctx.globalAlpha=1;
-}
-function drawDust(t){
-  if (!dustLayer) return;
-  ctx.save();
-  ctx.globalCompositeOperation='lighter';
-  ctx.translate(G.cx, G.dustCy);
-  const rot = reduce?0:(t*0.00006);          // 慢到"看不出在转但确实在转"
-  ctx.rotate(Math.sin(rot)*0.02);
-  ctx.translate(-G.cx, -G.dustCy);
-  ctx.globalAlpha = 0.78;
-  ctx.drawImage(dustLayer, 0,0, W, H);
-  ctx.restore(); ctx.globalAlpha=1;
-}
-function drawTree(t, alpha){
-  if (alpha<=0) return;
-  ctx.globalCompositeOperation='lighter';
-  const N = degrade>0 ? Math.round(tree.length*0.8) : tree.length;
-  /* 2D 伪轨道（§4.3 末段）：**明确不是相机**。yaw→螺线相位、pitch→椭圆压扁、distance→整体缩放。
-     没有丝带透视与遮挡，观感必然不如 GL 版——那是降级的代价，不是 bug。 */
-  const cy0 = G.treeTop + G.treeH*0.5, Z = ORB.z, PH = ORB.phase + (growP < 1 ? growYaw() : 0), SQ = 0.30 + ORB.tilt;
-  const front = growFront();
-  for (let i=0;i<N;i++){
-    const p = tree[i];
-    /* 开场生长：p.u 是 0 顶 → 1 底，翻成"自下而上"的前沿；粒子带一圈螺旋收进来（与着色器同一套数） */
-    const ap = front >= 1 ? 1 : sstep((1 - p.u) - 0.07, (1 - p.u) + 0.06, front);
-    if (ap <= 0) continue;
-    const breath = reduce?0:Math.sin(t*0.0013 + p.ph)*1.2;
-    const a = p.ang + PH + (1 - ap) * 1.9;
-    const rr = p.rr * (1 + 0.42 * (1 - ap));
-    const x = G.cx + Math.cos(a)*rr*Z + breath;
-    const y = cy0 + ((p.u - 0.5)*G.treeH + Math.sin(a)*rr*SQ)*Z + breath*0.3;
-    const crest = p.haze ? 0 : Math.pow(Math.max(0, -Math.sin(a)), 1.5);   // 亮带跟着转
-    const base = p.haze ? 0.028 : (0.056 + 0.260*crest);   // 定标依据见 §6.2「形状内亮像密度」，不是全屏占比
-    ctx.globalAlpha = Math.min(1, alpha*ap*(base + 0.07*Math.sin(t*0.002+p.ph)));
-    const sp = p.light ? SP.gold : (p.haze ? SP.starC : (p.u>0.55?SP.treeA:SP.treeB));
-    const R = sp.__r, k = p.light?1.5:1;
-    ctx.drawImage(sp, x-R*k/DPR, y-R*k/DPR, sp.width/DPR*k, sp.height/DPR*k);
-  }
-  // 树顶星（呼吸 + 可点）；开场里它最后才亮
-  const s = topper(); const b = 0.75 + 0.25*Math.sin(t*0.0028);
-  ctx.globalAlpha = alpha*b*(growP < 1 ? sstep(0.70, 0.92, growP) : 1);
-  const sp = SP.starBig, R = sp.__r;
-  ctx.drawImage(sp, s.x-R/DPR, s.y-R/DPR, sp.width/DPR, sp.height/DPR);
-  ctx.globalAlpha=1;
-}
-function drawSnow(t, dt){
-  if (reduce) return;
-  ctx.globalCompositeOperation='lighter';
-  const lim = Math.round(snow.length*(degrade>1?0.6:1));
-  for (let i=0;i<lim;i++){
-    const f = snow[i];
-    f.y += f.v*dt; f.sway += f.sw*dt;      // v2.0：摇一摇下线，不再有雪量增益
-    f.x += Math.sin(f.sway)*0.35;
-    if (f.y > H+4){ f.y = -4; f.x = Math.random()*W; }
-    ctx.globalAlpha = 0.10 + 0.16*f.z;
-    const sp = SP.snow, R=sp.__r;
-    ctx.drawImage(sp, f.x-R/DPR, f.y-R/DPR, sp.width/DPR, sp.height/DPR);
-  }
-  ctx.globalAlpha=1;
-}
-/* 弹簧（critically damped，§5） */
-function spring(p, tx, ty, k, dt){
-  const d = 2*Math.sqrt(k);
-  p.vx += ((tx-p.x)*k - p.vx*d)*dt;
-  p.vy += ((ty-p.y)*k - p.vy*d)*dt;
-  p.x += p.vx*dt; p.y += p.vy*dt;
-}
-function drawPool(t, dt){
-  ctx.globalCompositeOperation='lighter';
-  const tgt = SM.targets;
-  const kind = SM.targetKind;
-  let ti = 0;
-  for (const p of P){
-    if (p.dead) continue;
-    let x=p.x, y=p.y, a=p.a, sp=SP.word, sk=1;
-    if (kind==='sledge' && tgt){
-      if (ti < tgt.length){
-        const q = tgt[ti]; spring(p, q[0], q[1], 26, dt);
-        x=p.x; y=p.y; a=p.a*1.05; sp = SP.starC;
-      } else {
-        // 拖尾：沿雪橇后方弧线散开，为下一幕"炸开成彗尾"做准备
-        if (p.__b === undefined || p.__o === undefined){ p.__b = tgt[(Math.random()*tgt.length)|0]; p.__o = -Math.random()*0.55; p.__a = Math.random()*6.2832; }
-        spring(p, p.__b[0] + p.__o*G.sledW*0.9 + Math.sin(t*0.001+p.__a)*8, p.__b[1] + Math.cos(t*0.0012+p.__a)*10, 12, dt);
-        x=p.x; y=p.y; a=p.a*0.22; sp = SP.starW;
-      }
-      ti++;
-    } else if (kind==='word' && tgt){
-      const g0 = GD();
-      if (ti < tgt.length){
-        const q = tgt[ti];
-        /* 分栏：字绕自身中心缩到 fx，再整体左移 dolly 个"半屏宽"——和 GL 那边
-           u_textScale + 机位横移是同一套数，两边切换时字不会跳。 */
-        sk = SPLIT ? 1 - (1 - SPLITP().fx) * MODE.pan : 1;
-        const wc = SPLIT ? wordCenter() : null;
-        const sh = W * 0.5 * (SPLIT ? SPLITP().dolly : 0) * MODE.pan;
-        spring(p, sk === 1 ? q[0] - sh : wc[0] + (q[0] - wc[0]) * sk - sh,
-                   sk === 1 ? q[1] : wc[1] + (q[1] - wc[1]) * sk, 22, dt);
-        x=p.x; y=p.y; a=p.a*g0.alpha*(0.55+0.45*q[2])*g_textDim;   // v2.1：放大照片时字一起淡掉
-        sp = ((ti%6)===0)?SP.wordW:SP.word;
-      } else {
-        sk = SPLIT ? 1 - (1 - SPLITP().fx) * MODE.pan : 1;
-        // 多出来的粒子 = 字边缘飘出的零星雪屑（§5），不叠在同一个点上
-        if (p.__b === undefined || p.__s === undefined){
-          const q = tgt[(Math.random()*tgt.length)|0];
-          p.__b = q; p.__a = Math.random()*6.2832; p.__s = 0.5+Math.random();
-        }
-        const wob = 6 + 26*Math.abs(Math.sin(t*0.0004*p.__s + p.__a));
-        const wc2 = SPLIT ? wordCenter() : [W / 2, H * 0.42];
-        const bx2 = wc2[0] + (p.__b[0] - wc2[0]) * sk, by2 = wc2[1] + (p.__b[1] - wc2[1]) * sk;
-        spring(p, bx2 - W * 0.5 * (SPLIT ? SPLITP().dolly : 0) * MODE.pan + Math.cos(p.__a+t*0.0006*p.__s)*wob*sk,
-                   by2 + Math.sin(p.__a+t*0.0005*p.__s)*wob*sk - (t*0.004*p.__s)%60, 9, dt);
-        x=p.x; y=p.y; a=p.a*g0.alpha*0.32*g_textDim;
-        sp = SP.starC;
-      }
-      ti++;
-    } else if (kind==='dissolve' || kind===null || !tgt){   // v2.0：direct 常态与 2D 星屑都走这条
-      // 散场：原地缓停 + 透明度衰减，不留上一幕残影
-      const kk = p.spark ? 1 : 0.15;   // 点树星屑要飞得开，普通散场只是原地缓停
-      p.vx *= 0.90; p.vy *= 0.90; p.x += p.vx*dt*kk; p.y += p.vy*dt*kk;
-      p.a *= Math.exp(-dt*1.35); if (p.a < 0.02) p.dead = true;
-      x=p.x; y=p.y; sp = p.b1 ? SP.starBig : SP.starC;      // 2D 点树星屑里的大光点
-    } else if (kind==='tree'){
-      // §4.1：树接管视觉，游离星尘收敛淡出（不留一团乱点）
-      p.vx *= 0.965; p.vy *= 0.965; p.x += p.vx*dt*0.25; p.y += p.vy*dt*0.25;
-      p.a *= Math.exp(-dt*0.9); if (p.a < 0.03) p.dead = true;
-      x=p.x; y=p.y; sp = ((ti++%5)===0)?SP.starW:SP.starC;
-    } else if (kind==='sparks' || !kind){
-      p.x += p.vx*dt*0.4; p.y += p.vy*dt*0.4;
-      x=p.x; y=p.y; sp = ((ti++%5)===0)?SP.starW:SP.starC;
-    }
-    const R = sp.__r * sk;
-    ctx.globalAlpha = Math.max(0, Math.min(1, a));
-    ctx.drawImage(sp, x-R/DPR, y-R/DPR, sp.width/DPR*sk, sp.height/DPR*sk);
-  }
-  ctx.globalAlpha=1;
-}
 /* ---------- 主循环（§13：单 rAF、时间插值、后台暂停） ---------- */
 let running = true;
 let rafId = 0, rafTag = 0;   // 在飞的回调 id + 链号（防止切标签页回来出现两条 rAF 链）
-const ONLY = Q.get('only');
 function Q0(k){ try { return new URLSearchParams(location.search).get(k); } catch(_) { return null; } }
-/* v1.9：默认 **grow** —— 打开时树自底向上螺旋生长、相机同时绕树转一圈（约 4.2s）后落回定标机位。
-   direct = 一打开就是终态；chain = 旧的散星→雪橇→树→拼字粒子链。地址后加 ?mode=direct / ?mode=chain 临时切换。 */
-const INTRO_MODE = (Q0('mode') || X.intro?.mode || 'grow').toLowerCase();
+/* 默认 **grow**：打开时树自底向上螺旋生长、相机同时绕树转一圈（约 4.2s）后落回定标机位。
+   direct = 一打开就是终态（?mode=direct）。旧的 chain 开场是 2D 粒子链，随兜底一起删了。 */
+const INTRO_MODE = String(Q0('mode') || X.intro?.mode || 'grow').toLowerCase() === 'direct' ? 'direct' : 'grow';
 
 /* -------------------------------------------------------------------------
    v1.8 WebGL 星河树（refs/galaxy-christmas-tree 移植，见 assets/tree-gl.js）
-   策略：能上 GL 就上；没有 WebGL2 / 编译失败 / 上下文丢失 / 帧率救不回来，
-   就整块关掉 GL 层，退回上面那套 2D 螺旋树——页面永远不该因为树而白屏。
-   强制回退调试：?gl2d=1
+   2026-12-10 改掉两条老规矩：
+   ① **没有 2D 兜底了**。以前上不了 GL 就退回页面自绘的螺旋树/伪轨道/2D 照片，
+      那套六百多行的东西整块删除。现在拿不到 WebGL2 就是"这页画不出东西"，
+      与其给一台假树，不如把话说清楚。
+   ② 失败不再"一枪判死"，改成**重试**。上下文被系统收回（切后台、休眠、驱动更新）、
+      编译偶发失败、抢不到 GPU 资源，这些都是暂时的；旧规矩（killGL 之后再也回不来）
+      会把一次抽风变成永久降级——用户看到的"怎么突然变成一棵扁的树"就是这么来的。
+   曾经还有的"帧率不够就 high→medium→low、low 还不行就关 GL"整条阶梯也删了：
+   画质只按设备定一次（见 quality），掉帧由运行时自己的离屏分辨率承担。
+   ?gl2d= / ?glhold= 这两个调试参数随之作废。
    ------------------------------------------------------------------------- */
 let GL = null;
-let glDrop = 0, glBorn = 0;            // glBorn：GL 启动时刻，用于暖机期（声明必须在 initGL 之前）
-const GL_HOLD = Q0('glhold') !== null; // 调试：禁止帧率自适应关 GL（沙箱软渲染必然掉帧）
-(function initGL(){
-  if (Q0('gl2d') !== null) return;
-  if (!window.XmasGalaxyTree || !XmasGalaxyTree.supported()) return;
+let glTries = 0, glTimer = null, glGaveUp = false;
+const GL_RETRY_MS = [300, 900, 2200, 5000, 11000];    // 五档退避；耗尽才落到提示条
+const GL_NEED = ['nudge','zoomBy','setDragging','pulse','pick','orbitOff','setScatter','setMorphTargets'];
+
+function glMsg(text){
+  let el = document.getElementById('glmsg');
+  if (!el){
+    el = document.createElement('div');
+    el.id = 'glmsg'; el.setAttribute('role','status'); el.setAttribute('aria-live','polite');
+    document.body.appendChild(el);
+  }
+  if (text){ el.textContent = text; el.classList.add('on'); }
+  else { el.classList.remove('on'); el.textContent = ''; }
+}
+/* 丢掉上下文的 canvas 拿不回第二个上下文（要等 webglcontextrestored，而运行时不管这事），
+   所以重试前先换一张全新的 #gl 节点：id/CSS 不变，运行时当它是第一次。 */
+function glCanvas(){
+  const old = document.getElementById('gl');
+  if (!old || !old.parentNode) return null;
+  const el = document.createElement('canvas');
+  el.id = 'gl'; el.setAttribute('aria-hidden','true');
+  old.parentNode.replaceChild(el, old);
+  return el;
+}
+function glRetry(why, hard){
+  if (GL){ try { GL.dispose(); } catch (_) {} GL = null; }
+  document.documentElement.classList.remove('hasgl');
+  if (console.warn) console.warn('[tree] GL 没起来：' + why);
+  if (hard || glTries >= GL_RETRY_MS.length){
+    glGaveUp = true;
+    glMsg(hard
+      ? '页面里的 tree-gl.js 少了接口（多半是缓存了旧版）\n请强刷一次：Ctrl+F5（手机长按地址栏→重新载入）'
+      : '这台设备没能开启 WebGL2\n树和照片都画在 WebGL2 上，换个新版 Chrome / Edge / Safari 再打开试试');
+    return;
+  }
+  if (glTries >= 2) glMsg('正在打开 WebGL…');        // 前三次静默重试，别为一次抽风就弹字
+  const ms = GL_RETRY_MS[glTries++];
+  clearTimeout(glTimer);
+  glTimer = setTimeout(tryGL, ms);
+}
+function tryGL(){
+  glTimer = null;
+  if (GL) return;
+  if (!window.XmasGalaxyTree) return glRetry('assets/tree-gl.js 没加载（XmasGalaxyTree 未定义）', true);
+  if (!XmasGalaxyTree.supported()) return glRetry('浏览器不提供 WebGL2');
+  const el = glCanvas();
+  if (!el) return glRetry('页面上找不到 #gl 画布');
+  let t = null;
   try {
     const coarse = matchMedia('(pointer:coarse)').matches;
-    const el = document.getElementById('gl');
-    const t = XmasGalaxyTree(el, {
+    t = XmasGalaxyTree(el, {
       mobile: coarse,
-      quality: reduce ? 'medium' : (coarse ? 'medium' : 'high'),
+      quality: reduce ? 'medium' : (coarse ? 'medium' : 'high'),   // 只按设备定档，不再按帧率往下降
       autoSpin: !reduce,
       textCenter: (X.morph && X.morph.center) || [0, 5.45, 0],
       debug: Q0('gldebug') !== null
     });
-    if (!t.ok) { t.dispose(); return; }
+    if (!t.ok) { try { t.dispose(); } catch (_) {} return glRetry('运行时初始化返回 not ok'); }
     /* 版本体检（v2.0.1）：相机轨道、捏合缩放、射线取点、pose 读数都在运行时里。
-       浏览器给了一份**旧的** assets/tree-gl.js 时，t.ok 照样是 true，但 GL.nudge 是 undefined —
-       后果不是"退化成 2D"，而是每一次 pointermove 都抛 TypeError，树纹丝不动、控制台刷屏。
-       所以这里宁可当它不可用：接口不齐就整块关掉 GL 层，让 2D 伪轨道接手，页面至少还能玩。 */
-    const need = ['nudge', 'zoomBy', 'setDragging', 'pulse', 'pick', 'orbitOff', 'setScatter', 'setMorphTargets'];
-    const miss = need.filter(k => typeof t[k] !== 'function');
+       浏览器给了一份**旧的** assets/tree-gl.js 时 t.ok 照样是 true，但 GL.nudge 是 undefined，
+       后果是每次 pointermove 都抛 TypeError。这种重试也没用（缓存里还是那份），
+       所以标成 hard：直接请人强刷。 */
+    const miss = GL_NEED.filter(k => typeof t[k] !== 'function');
     if (miss.length || !t.pose) {
-      t.dispose();
-      if (console.warn) console.warn('[tree] assets/tree-gl.js 缺相机轨道接口（' +
-        (miss.join(',') || 'pose') + '）——多半是浏览器缓存了旧版，已自动退回 2D 伪轨道。强刷或清缓存可恢复 WebGL 版。');
-      return;
+      try { t.dispose(); } catch (_) {}
+      return glRetry('tree-gl.js 缺 ' + (miss.join(',') || 'pose'), true);
     }
-    GL = t; glBorn = performance.now();
-    GL.setViewport(W, H);                       // [v2.1] 照片命中测试要 CSS 像素口径
-    { const p = SPLIT ? SPLITP() : null; GL.setFocusBox(p ? p.box[0] : 0.92, p ? p.box[1] : 0.70); }
+    GL = t; glTries = 0; glGaveUp = false; glMsg('');
     document.documentElement.classList.add('hasgl');
-    el.addEventListener('webglcontextlost', (e) => { e.preventDefault(); killGL('上下文丢失'); });
-  } catch (err) { GL = null; }
-})();
-function killGL(why){
-  if (!GL) return;
-  try { GL.dispose(); } catch (_) {}
-  GL = null;
-  document.documentElement.classList.remove('hasgl');
-  if (Q0('gldebug') !== null && console.warn) console.warn('[tree] GL 退回 2D：' + why);
+    el.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      glTries = 0;                 // 掉上下文算一次新事故，给满重试预算
+      glRetry('WebGL 上下文被系统收回');
+    });
+    afterGL();
+  } catch (err) {
+    if (t){ try { t.dispose(); } catch (_) {} }
+    return glRetry('构造场景抛错：' + (err && err.message ? err.message : err));
+  }
+}
+/* GL 起来（或重新起来）之后要把"错过的那几趟投递"补上：
+   setText / setPhotos 都只在第一次准备时发一次，GL 当时是 null 就白算了。 */
+function afterGL(){
+  GL.setViewport(W, H);
+  const p = SPLIT ? SPLITP() : null;
+  GL.setFocusBox(p ? p.box[0] : 0.92, p ? p.box[1] : 0.70);
+  if (SM.state === 'ready') GL.setIntro(1); else GL.setIntro(reduce ? 1 : growP);
+  GL.setDragging(ptr.size);
+  if (MODE.ready) applyText();
+  pushPhotos();
+  morphTick(0);                      // 当帧就把所有 uniform 刷一遍，别等下一帧
 }
 function glTick(now, dt){
   const st = SM.state;
-  /* v2.0：没有滚动，所以底座盘常驻、树不随进度淡出（§4 裁决 1 里那条对 §6.0 的明示豁免） */
-  /* 开场四幕：散星/雪橇两幕树还没长出来；tree 幕用这一幕的进度当生长进度 */
-  let intro = 1;
-  if (st === 'idle' || st === 'sparks' || st === 'sledge') intro = 0;
-  else if (st === 'tree') intro = Math.min(1, (now - SM.stageStart) / (stageDur('tree') * (SM.fast ? 0.28 : 1)));
-  else if (st === 'grow') intro = growP;
-  GL.setIntro(reduce ? 1 : intro);
-  /* 旧版 assets/tree-gl.js 没有这个接口（浏览器缓存），缺了就只生长不转，不能因为它整块报错 */
+  /* 开场：idle 还没树；grow 用生长进度当 u_intro；ready 之后常驻 */
+  GL.setIntro(reduce || st === 'ready' ? 1 : (st === 'grow' ? growP : 0));
   if (GL.setIntroYaw) GL.setIntroYaw(st === 'grow' ? growYaw() : 0);
-  GL.setVisible(!(st === 'idle' || st === 'sparks' || st === 'sledge'));
-  GL.setFloorVisible(MODE.gl < 0.55);                  // v2.1：炸开时金色底座盘退掉，星云才不被抢戏
-  GL.setSceneDark(st === 'word' ? 0.34 : 1);             // word 幕给拼字让位（同 2D 的 0.28 档）
+  GL.setVisible(st !== 'idle');
+  GL.setFloorVisible(MODE.gl < 0.55);              // v2.1：炸开时金色底座盘退掉，星云才不被抢戏
+  GL.setSceneDark(1);
   GL.frame(dt * 1000);
-  /* 帧率自适应：high→medium→low，还救不回来就整块回 2D（§12 降级阶梯）。
-     注意两条前提：① 暖机 4s 内不判定（着色器编译 + 4 万顶点缓冲上传本身就慢）；
-     ② 真正要关的是"低到没法看"（<28fps），45→35 这种先降档而不是关。 */
-  if (GL_HOLD || now - glBorn < 4000) return;
-  const f = GL.fps;
-  if (f > 0 && f < 40) {
-    if (++glDrop >= 3) {
-      glDrop = 0;
-      if (GL.quality === 'high') GL.setQuality('medium');
-      else if (GL.quality === 'medium') GL.setQuality('low');
-      else if (f < 28) killGL('持续掉帧 ' + Math.round(f) + 'fps');
-      else return;
-      GL && GL.resize();
-      glBorn = now;                      // 降档后重新暖机，别拿旧档的 fps 连判
-    }
-  } else glDrop = 0;
 }
 
 function loop(now){
@@ -1284,144 +888,64 @@ function loop(now){
   if (dtr > dtMax) dtMax = dtr;                  // 卡顿探针（__dbg 里 dtMax 接近 1s = 掉帧严重）
   let dt = dtr;
   if (dt>0.05) dt = 0.05;                        // 掉帧不失真
-  const t = now;
   acc += dt; frames++;
-  if (acc>1){ fps = frames/acc; acc=0; frames=0;
-    // 自适应降级（§6：雪→星野→尘盘→烟花；树与拼字不降）
-    if (fps<48 && degrade<2) degrade++; else if (fps>58 && degrade>0) degrade--;
-  }
-  if (!SM.hold && SM.state!=='idle' && SM.state!=='ready') advance(now);
+  if (acc>1){ fps = frames/acc; acc=0; frames=0; }
   growTick(now);
-  orbit2DTick(dt);                     // 2D 降级路径的伪轨道（GL 在跑时这组数没人看）
-  morphTick(Math.min(0.25, dtr));            // v2.3：开合动画按**真实时间**走（掉帧时不要变成慢动作，和自转同一个坑）
-  wallTick(Math.min(0.25, dtr));             // [v2.9] 照片墙独立计价：漂移/视差/悬停都按真实时间
+  morphTick(Math.min(0.25, dtr));               // 开合按**真实时间**走（掉帧时不要变慢动作）
+  wallTick(Math.min(0.25, dtr));                // [v2.9] 照片墙独立计价
 
   ctx.setTransform(1,0,0,1,0,0);
-  ctx.clearRect(0,0,cv.width,cv.height);
+  ctx.clearRect(0,0,cv.width,cv.height);        // #sky 透明，底下就是 #gl
   ctx.setTransform(DPR,0,0,DPR,0,0);
-  if (GL) { glTick(now, dt); }                       // GL 在跑：2D 这张保持透明
-  else { ctx.fillStyle = 'rgb(6,8,15)'; ctx.fillRect(0,0,W,H); }
+  if (GL) glTick(now, dt);
+  drawFocusOverlay();                           // v2.3：放大那张走 #sky 高清层
 
-  if (ONLY !== 'word' && !GL) { drawStars(t); drawDust(t); }
-  // 树在开场后常驻；屏1 之外随滚动淡出（这里用滚动进度近似）
-  const treeA = (SM.state==='idle' ? 0 : (SM.state==='sparks'||SM.state==='sledge' ? 0.12
-                : SM.state==='word' ? 0.28 : 1)) * (1 - MODE.gl);   // v2.1：炸开时 2D 树身跟着散掉
-  if (ONLY !== 'word' && !GL) drawTree(t, treeA);
-  if (!GL) drawPhotos2D(t, dt);                    // [v2.1] 2D 降级：照片排在粒子前面
-  drawPool(t, dt);
-  if (ONLY !== 'word' && !GL) drawSnow(t, dt);
-  drawFocusOverlay();                        // v2.3：放大那张走 #sky 高清层，压在所有粒子之上
   /* 调试快照（CHECKLIST 1.8 / DESIGN §18 第 9 行让你抄的就是这一串）。
-     注意：**targets 为空时也必须输出 state**——"名字卡死"的现场恰恰是 targets=0，
-     早退成 {n:0} 会让人分不清是"卡在 idle"还是"没拿到目标点"。 */
+     以前这里还统计 2D 粒子池（alive/bad/avgDist/targets）——池随兜底删了，
+     那些字段一并去掉；gl/tries 现在才是"有没有画面"的第一判据。 */
   if (now - dbgAt > 250) { dbgAt = now; window.__dbg = (()=>{
-    const tgt = SM.targets||[];
-    let alive=0, dsum=0, dmax=0, bad=0;
-    for (let i=0;i<P.length;i++){ const p=P[i]; if(p.dead) continue; alive++;
-      if (!Number.isFinite(p.x) || !Number.isFinite(p.y)){ bad++; continue; }   // 坐标中毒：粒子会凭空消失/不收敛
-      if (tgt.length){ const q=tgt[i%tgt.length]; const d=Math.hypot(p.x-q[0],p.y-q[1]); dsum+=d; if(d>dmax)dmax=d; } }
-    return {state:SM.state, kind:SM.targetKind, targets:tgt.length, alive, bad,
-            avgDist:tgt.length&&!bad?+(dsum/Math.max(1,alive)).toFixed(1):null,
-            maxDist:tgt.length&&!bad?+dmax.toFixed(1):null,
-            pts:wordPts&&wordPts.length!==undefined?wordPts.length:(wordPts?1:0), gl:!!GL, mode:INTRO_MODE,
-            fps:Math.round(fps), dtMax:+dtMax.toFixed(3),
+    return {state:SM.state, gl:!!GL, tries:glTries, gaveUp:glGaveUp, mode:INTRO_MODE,
+            fps:Math.round(fps), dtMax:+dtMax.toFixed(3), quality:GL?GL.quality:null,
             vw:Math.round(innerWidth), vh:Math.round(innerHeight), SW:+(G.SW||0).toFixed(1),
-            grade:(X.wordGrade||'A').toUpperCase(),
-            /* v2.0：轨道与脉冲取证。yaw/pitch/dist 走 GL；2D 降级时给的是伪轨道相位 */
+            /* 轨道与脉冲取证：pose=画面，tgt=意图，两者之差就是阻尼欠账 */
             pose: (GL && GL.pose)
-                    ? { yaw:+GL.pose.yaw.toFixed(3), pitch:+GL.pose.pitch.toFixed(3), dist:+GL.pose.distance.toFixed(2) }
-                    : { phase:+ORB.phase.toFixed(3), tilt:+ORB.tilt.toFixed(3), z:+ORB.z.toFixed(3) },
+                    ? { yaw:+GL.pose.yaw.toFixed(3), pitch:+GL.pose.pitch.toFixed(3), dist:+GL.pose.distance.toFixed(2) } : null,
             tgt: (GL && GL.orbitTarget)
-                    ? { yaw:+GL.orbitTarget.yaw.toFixed(3), pitch:+GL.orbitTarget.pitch.toFixed(3), dist:+GL.orbitTarget.distance.toFixed(2) }
-                    : { phase:+ORB.tPhase.toFixed(3), tilt:+ORB.tTilt.toFixed(3), z:+ORB.tZ.toFixed(3) },
-            drag: ptr.size, spin: GL ? GL.spin : ORB.spin, pulse: lastPulse,
+                    ? { yaw:+GL.orbitTarget.yaw.toFixed(3), pitch:+GL.orbitTarget.pitch.toFixed(3), dist:+GL.orbitTarget.distance.toFixed(2) } : null,
+            drag: ptr.size, spin: GL ? GL.spin : 0, pulse: lastPulse,
             in: IN, pw: pointerWorks,
-            photoRects: GL ? (MODE.gl > 0.5 ? GL.photoRects.filter(r => r.alpha > 0.2).slice(0, 8) : null)
-                           : PHOTOS.map((r, i) => { const rc = photo2DRect(r, P2D.focus === i ? P2D.mix : 0);
-                               return rc && r.ok ? { i, sx:Math.round(rc.x), sy:Math.round(rc.y),
-                                 hw:Math.round(rc.w/2), hh:Math.round(rc.h/2), alpha:+(gate2DPhoto()*(P2D.focus===i?1:0.8)).toFixed(2) } : null; })
-                               .filter(Boolean).slice(0, 8),
-            /* 显存里现在住的是哪几张编号——"转一圈能不能看到全部"就看这个列表会不会一直换 */
-            photoRes: GL ? (MODE.gl > 0.5 ? GL.photoState.res : null) : PHOTOS.map((r, i) => r.ok ? i : -1).filter(i => i >= 0).slice(0, 24),
-            photo: GL ? GL.photoState : { n: PHOTOS.length, loaded: PHOTOS.filter(p => p.ok).length,
-                                          resident: PHOTOS.filter(p => p.ok).length, pending: PHOTOS.filter(p => p.loading).length,
-                                          budget: P2D_BUDGET, gate:+gate2DPhoto().toFixed(2), focus: P2D.focus },
+            photoRects: (GL && MODE.gl > 0.5) ? GL.photoRects.filter(r => r.alpha > 0.2).slice(0, 8) : null,
+            photoRes: (GL && MODE.gl > 0.5) ? GL.photoState.res : null,
+            photo: GL ? GL.photoState : { n: PHOTOS.length },
             morph: { want:MODE.want, stage:MODE.stage, pan:+MODE.pan.toFixed(2), land:LAND, split:SPLIT, phase:+MODE.phase.toFixed(2), gl:+MODE.gl.toFixed(2),
                      rot:+!!ROT.on, landfs:+!!ROT.land,
                      wall:+MODE.wall.toFixed(2), wallOn:WALL.built ? document.getElementById('wall').classList.contains('on') : false,
                      wallFocus: WALL.focus ? +WALL.focus.dataset.i : -1,
-                     ready:MODE.ready, info: GL && GL.textInfo ? GL.textInfo : null } };
+                     ready:MODE.ready, info: (GL && GL.textInfo) ? GL.textInfo : null } };
   })(); }
 }
 document.addEventListener('visibilitychange', ()=>{
   running = !document.hidden;
+  /* 回到前台是"环境变了"最便宜的信号：可能是休眠回来、驱动换了、显存腾出来了。
+     已经放弃过一次的话，把重试预算重新装满再来一轮。 */
+  if (!document.hidden && !GL && glGaveUp){ glTries = 0; glGaveUp = false; glMsg(''); tryGL(); }
   if (running) { last = performance.now(); requestAnimationFrame(loop); }
   else cancelAnimationFrame(rafId);              // 隐藏时把在飞的回调掐掉，回来只重建一条
 });
 
 /* ===========================================================================
-   交互（v2.0：只剩两条 —— §4.3 相机轨道、§4.4 点树脉冲）
+   交互（§4.3 相机轨道、§4.4 点树脉冲）
+   输入端与源项目同构：**裸 pointer 事件 + 一个 Map 管活跃指针**。
+   2026-12-10：这里原来还有一套"GL 不在时页面自绘用的伪轨道"（ORB 相位/压扁/缩放 +
+   chase2D 封顶 + treeHit2D 命中 + spark2D 火花 + drawPhotos2D 的伪投影），
+   它只在没有 WebGL 时看得见，随 2D 兜底一起删了。现在增量一律交给运行时自己按 camDamp 追。
    =========================================================================== */
-/* 输入端与源项目同构：**裸 pointer 事件 + 一个 Map 管活跃指针**，不需要 MediaPipe
-   （源项目里手势只是写同样那三个 target 的另一条入口，默认还关着）。
-   GL 在跑 → 把增量交给 GL 自己按 camDamp 追（§4.3 表）；
-   GL 没跑 → 用下面这套 2D 伪轨道（相位/压扁/缩放），观感必然不如 GL，那是降级的代价。 */
 const cl = (x, a, b) => Math.max(a, Math.min(b, x));
 const OB = X.orbit || {};
-const ORB = {                                   // 2D 降级路径的伪轨道状态
-  phase:0, tilt:0, z:1, tPhase:0, tTilt:0, tZ:1,
-  spin: (OB.autoSpin != null ? OB.autoSpin : 0.08)
-};
-if (reduce) ORB.spin = 0;                       // 减弱动画：不自转，但**拖拽照给**（§12.4）
-const OB2 = { yawPx:0.0065, pitchPx:0.0048, tiltMin:-0.08, tiltMax:0.10, zMin:0.72, zMax:1.30 };
 const ptr = new Map();   // pointerId → {x0,y0,x,y,disp,touch,tm}
 let pinchBase = 0;
-
-/* 与 GL 版同一件事：只写 `phase += (tPhase-phase)*k` 的话，甩一下欠的账会在接下来几帧
-   一次性吐出来，连着甩就"越转越快"。所以这里也上两条封顶——每帧最多走 rateMax，
-   欠账超过 lagMax 就把 target 拉回来（拉 target 不跳画面）。 */
-const OB2_CAP = { phase:[0.50, 3.2], tilt:[0.16, 2.4], z:[0.16, 1.1] };   // 与 GL 版同一组数
-function chase2D(cur, tgt, k, lagMax, rateMax, dt){
-  const d = cl((tgt - cur) * k, -rateMax * dt, rateMax * dt);
-  cur += d;
-  tgt = cl(tgt, cur - lagMax, cur + lagMax);                  // 欠账封顶
-  return [cur, tgt];
-}
-function orbit2DTick(dt){
-  const sdt = Math.min(0.25, dt);                             // 自转按真实时间累加
-  if (ORB.spin && !ptr.size) ORB.tPhase += sdt * ORB.spin;    // 松手自转（源 :984-986）
-  const k = 1 - Math.exp(-dt * 11.0);                         // 与 GL 同一条阻尼公式（源 :989）
-  [ORB.phase, ORB.tPhase] = chase2D(ORB.phase, ORB.tPhase, k, OB2_CAP.phase[0], OB2_CAP.phase[1], dt);
-  [ORB.tilt,  ORB.tTilt]  = chase2D(ORB.tilt,  ORB.tTilt,  k, OB2_CAP.tilt[0],  OB2_CAP.tilt[1],  dt);
-  [ORB.z,     ORB.tZ]     = chase2D(ORB.z,     ORB.tZ,     k, OB2_CAP.z[0],     OB2_CAP.z[1],     dt);
-}
-function onDrag(dx, dy, touch){
-  if (GL && GL.nudge){ GL.nudge(dx, dy, touch, false); return; }
-  ORB.tPhase += dx * OB2.yawPx * (touch ? 1 : -1);
-  ORB.tTilt = cl(ORB.tTilt + dy * OB2.pitchPx * 0.45, OB2.tiltMin, OB2.tiltMax);
-}
-function onZoom(delta, kind){
-  if (GL && GL.zoomBy){ GL.zoomBy(delta, kind); return; }
-  // 源项目：pinch 传 (lastDist - d)、wheel 传 deltaY，两者都是"正=推远"
-  ORB.tZ = cl(ORB.tZ * Math.exp(-delta * (kind === 'wheel' ? 0.0012 : 0.0038)), OB2.zMin, OB2.zMax);
-}
-/* 2D 命中判据：与 drawTree 用同一套伪轨道数学（轮廓=按高度线性收窄的三角） */
-function treeHit2D(x, y){
-  const cy0 = G.treeTop + G.treeH*0.5;
-  const v = (y - cy0) / (G.treeH * ORB.z) + 0.5;
-  if (v < -0.02 || v > 1.02) return false;
-  const half = G.treeW * 0.5 * Math.pow(cl(v, 0, 1), 0.92) * ORB.z + 10;
-  return Math.abs(x - G.cx) <= half;
-}
-function spark2D(x, y){
-  for (let i=0;i<34;i++){
-    const p = get(); if (!p) break;
-    const a = Math.random()*6.2832, v = 120 + Math.random()*150;
-    p.x = x; p.y = y; p.vx = Math.cos(a)*v; p.vy = Math.sin(a)*v - 30;
-    p.a = 0.9; p.spark = 1; p.b1 = (i % 5 === 0) ? 1 : 0;   // 每 5 颗给一颗大光点，弱机型上也看得见
-    p.__b = p.__o = p.__s = undefined;
-  }
-}
+function onDrag(dx, dy, touch){ if (GL && GL.nudge) GL.nudge(dx, dy, touch, false); }
+function onZoom(delta, kind){ if (GL && GL.zoomBy) GL.zoomBy(delta, kind); }   // 源项目：pinch 传 (lastDist-d)、wheel 传 deltaY，都是"正=推远"
 let lastPulse = null;                    // {gl, hit, x, y}：__dbg 里能看到"这一下打没打到树"
 /* ---------- v2.1：点树 → 整棵树散成星云 → 星云里凝出「听听，圣诞快乐呀」→ 再点收回 ----------
    一条 phase 0↔1 双向驱动，scatter 与 text 都从它派生：
@@ -1476,7 +1000,7 @@ function morphTick(dt){
   /* 每帧都刷三条 uniform（三个 float 的开销可以忽略），
      这样沙箱软渲染把 dt 夹住、相位停在原地时也不会出现"uniform 忘了更新"的假象 */
   /* 分栏是"滑过去"的，不是跳过去：照片长大的同时文字往左滑，两者用同一条缓动，看起来是一件事 */
-  const isFocus = (GL ? GL.focus >= 0 : P2D.focus >= 0);
+  const isFocus = !!GL && GL.focus >= 0;
   /* [v2.14] 手机竖屏：没有第三页，点照片是"全屏看一张"，不分栏、不横移，字直接淡出让位 */
   const portPhone = SPLIT && !LAND;
   const wantPan = (SPLIT && !portPhone && isFocus) ? 1 : 0;
@@ -1527,7 +1051,7 @@ function morphTick(dt){
     GL.setPhotoPanY(lb.panY * (SPLIT ? MODE.pan : 1));    // [v2.6] 横图落到字带上方，需要竖向落点
     GL.setFocusBox(lb.bw, lb.bh);                         //       和高清层同一个盒子
     GL.setTextScale(1); }     // [v2.16] 字号由 letterFit 一次定好，第三页只横移机位
-  if (Q_DOLLY !== null) GL.setDolly(Q_DOLLY);            // ?dolly=0.22 强制机位横移，取证/调参用
+  if (Q_DOLLY !== null && GL) GL.setDolly(Q_DOLLY);      // ?dolly=0.22 强制机位横移，取证/调参用
   if (Q_PPHOTO !== null && GL) GL.setPhotoPan(Q_PPHOTO);  // ?ppan=0.44 强制放大照片的横向位置
   if (GL){
     GL.setScatter(smooth(sc));
@@ -1540,8 +1064,6 @@ function morphTick(dt){
     const dim = 1 - (SPLIT && !portPhone ? 0 : 0.96) * cl(GL.focusMix || 0, 0, 1);
     GL.setTextAmount(smooth(tx) * dim);
     GL.setTextTwist(Math.sin(MODE.phase*Math.PI)*1.0);
-  } else {
-    g_textDim = 1 - (SPLIT && !portPhone ? 0 : 0.96) * P2D.mix;     // 2D 同一条规则（每帧都刷，收回后自然回到 1）
   }
 }
 function smooth(x){ return x*x*(3-2*x); }
@@ -1579,8 +1101,8 @@ function applyText(){
                           才能一一对应，不会出现"只铺了信的上半截"。 */
                        maxPts:f.budget });
     } catch(err){ if (console.warn) console.warn('[morph] 文字目标准备失败：', err && err.message); } }
-  else { word2D = sampleLines(letterFit().ls); }             // 2D 降级用同一份折行结果、自己的拼字机器
 }
+/* GL 不在时这里曾走 sampleLines() 自己栅格化一份点阵；随 2D 兜底删除。 */
 /* [v2.21] 矢量字面层（v2.18 的 #sky 叠字）整个摘除：用户明确"不要采用这个字体，要采用粒子的"，
    字恢复为纯粒子成形（v2.18 的平顶圆盘+统一小点径仍保留，粒子字本身是清晰的）。
    port_tree.py 里的 u_textWord 补丁留在着色器里但不调用 setWord2D，接管量恒 0。 */
@@ -1590,9 +1112,8 @@ function prepareText(){
   MODE.ready = true;
   applyText();
 }
-/* [v2.1] 照片：GL 与 2D 两条路都要有，但**不是同一套数学**。
-   GL 走运行时里的贴图 billboard（世界系固定 → 拖树有真视差）；
-   2D 用页面自己的伪相机（跟 ORB 同一组相位/压扁/缩放），照片永远是正对屏幕的矩形。 */
+/* [v2.1] 照片在运行时里是贴图 billboard（世界系固定 → 拖树有真视差，画面永远正面朝相机）。
+   2026-12-10：与它并列的那套"2D 伪相机 + 屏幕矩形"的画法随兜底删除，只剩这一条。 */
 let PHOTOS = [];                                // [{src, img, ok, x0, y0, z, ang}]
 /* [v2.2.2] 照片必须带版本号：pNN.webp 换内容后 **URL 不变**，浏览器就会继续端出上一批的缓存，
    占位图正是这样赖在星云里不走的。版本号由 tools/gen_assets.py --from 写进 content.js。 */
@@ -1622,23 +1143,17 @@ function preparePhotos(){
       aspect: 0, bx: Math.cos(a) * rr, by: y, bz: Math.sin(a) * rr,
       img: null, ok: false, loading: false, offFrames: 0 });
   });
-  if (GL) { try { GL.setPhotos(list); } catch (err) { if (console.warn) console.warn('[photo] 装载失败：', err && err.message); } }
+  PHOTO_LIST = list;
+  pushPhotos();
 }
-/* 2D 伪投影：把世界系里的 (bx,by,bz) 按 ORB 相位转一下再透视，得到屏幕矩形 */
-function photo2DRect(rec, focusMix){
-  const a = ORB.phase;
-  const wx = rec.bx * Math.cos(a) + rec.bz * Math.sin(a);
-  const wz = -rec.bx * Math.sin(a) + rec.bz * Math.cos(a);
-  const camD = 24 / ORB.z;
-  const depth = camD - wz;
-  if (depth < 2) return null;
-  const k = (H * 0.9) / depth;                    // 与 2D 树的取景同量级，不严格对齐 GL
-  const w0 = 2.60 * rec.sc * k * (1 + 0.62 * focusMix);        // 基准：竖版 3:4（v2.3 卡片加大）
-  const ar = rec.aspect || 0.75;                               // 照片自己的比例（横图变矮变宽）
-  const h = Math.sqrt(w0 * (w0 / 0.75) / ar), w = h * ar;
-  return { x: W / 2 + wx * k, y: H * 0.55 - (rec.by - 5.2) * k * (0.6 + 0.4 * Math.cos(ORB.tilt * 3)), w, h, depth };
+let PHOTO_LIST = [];
+/* GL 是在 tryGL() 之后才有的（重试成功时 preparePhotos 早就跑完了），
+   所以把"投递"单独拆一个函数，afterGL() 里再补一次，否则那批照片永远进不了显存。 */
+function pushPhotos(){
+  if (!GL || !PHOTO_LIST.length) return;
+  try { GL.setPhotos(PHOTO_LIST); } catch (err) { if (console.warn) console.warn('[photo] 装载失败：', err && err.message); }
 }
-const gate2DPhoto = () => cl((MODE.gl - 0.35) / 0.5, 0, 1);
+
 /* 放大着的照片在屏幕上的框：绘制与命中**必须同一个口径**，否则点得着的地方画的是别的东西。
    宽度取屏幕的 0.78（封顶 330）；上一版乘 1.55 会胖到 446 > 390 屏宽，照片左右各被切掉一截。 */
 /* 放大的盒子：横图吃满宽、竖图吃满高，**永远按原图比例算，一律不裁切**。
@@ -1667,7 +1182,7 @@ function splitBox(ar){
   const waFit = haFit * ar;
   const yc = Math.round((H - dateRow) / 2);                      // 可用区间的正中
   /* [v2.50] 单张照片可以覆盖横向落点（content.js 里的 focusX），其余仍走 SPLIT_P 的 cx */
-  const fi = (GL && GL.focus >= 0) ? GL.focus : P2D.focus;
+  const fi = GL ? GL.focus : -1;
   const frec = (fi >= 0 && PHOTOS[fi]) ? PHOTOS[fi] : null;
   const cx = (frec && typeof frec.focusX === 'number') ? cl(frec.focusX, 0.05, 0.95) : p.cx;
   let best = { x: W * cx, y: yc, w: waFit, h: haFit, a: waFit * haFit,
@@ -1683,7 +1198,7 @@ function splitBox(ar){
   return best;
 }
 function focusAR(){
-  const i = GL ? GL.focus : P2D.focus;
+  const i = GL ? GL.focus : -1;
   if (i < 0) return 0.75;
   /* 宽高比以运行时那份为准（GL 在图片解码成功时记下，没记到就退回它的默认档）。
      不能用 photoRects 反推：那是"已经按盒子 contain-fit 过"的结果，拿它当输入就成了死循环。 */
@@ -1706,24 +1221,7 @@ function photoFocusBox(ar){
   const l = splitBox(ar);
   return { x: l.x, y: l.y, w: l.w, h: l.h, dateAbove: l.dateAbove };
 }
-function photo2DFocusRect(rec){ return photoFocusBox((rec && rec.aspect) || 0.75); }
-const P2D_BUDGET = 16;                            // 同时在内存里的照片上限（解码位图也吃内存）
-function loadPhoto2D(rec){
-  if (rec.ok || rec.loading) return;
-  if (rec.retryAt && performance.now() < rec.retryAt) return;   // [v2.70] 退避等待中
-  rec.loading = true;
-  const im = new Image();
-  im.onload = () => { rec.loading = false; rec.retryAt = 0; rec.tries = 0; rec.img = im; rec.ok = true;
-                      rec.aspect = (im.naturalWidth || 3) / (im.naturalHeight || 4); };  // [v2.1] 横图不按 3:4 裁
-  /* [v2.70] 同 GL 路径：一次失败不再永久拉黑（原来写 offFrames = 1e6），改成退避重试 5 次 */
-  im.onerror = () => {
-    rec.loading = false;
-    rec.tries = (rec.tries || 0) + 1;
-    if (rec.tries >= 5) { rec.offFrames = 1e6; return; }
-    rec.retryAt = performance.now() + 400 * rec.tries;
-  };
-  im.src = rec.src;
-}
+
 /* [v2.3] GL 在跑时，放大中的照片改由这一层画：#sky 是 2×DPR 的 2D 画布，把整张原图贴上去
    就是清楚的；GL 那边同一张卡按 focusMix 淡出，两层交叉，看不出交接。
    为什么不在 GL 里画清楚——GL 的场景离屏缓冲只有画布的 medium 20% / high 35%，那是给
@@ -1741,7 +1239,7 @@ function focusImg(i){
   return null;
 }
 function drawFocusOverlay(){
-  if (!GL) return;                                      // 2D 降级路径在 drawPhotos2D 里自己画
+  if (!GL) return;                                      // GL 没起来时这张画布上什么都没有
   const i = GL.focus; if (i < 0) return;
   const rec = PHOTOS[i]; if (!rec) return;
   const img = focusImg(i);
@@ -1804,50 +1302,7 @@ function drawFocusOverlay(){
   ctx.restore();
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = A;
 }
-function drawPhotos2D(t, dt){
-  if (!PHOTOS.length || MODE.gl < 0.35) return;
-  const gate = gate2DPhoto();
-  const mix = P2D.focus >= 0 ? 1 : 0;
-  P2D.mix += (mix - P2D.mix) * Math.min(1, dt * 5.5);
-  const seen = PHOTOS.map((r, idx) => ({ idx, r, rc: photo2DRect(r, P2D.focus === idx ? P2D.mix : 0) }))
-    .filter(o => o.rc && o.rc.x + o.rc.w > -o.rc.w && o.rc.y + o.rc.h > -o.rc.h          // 完全在屏幕外的不管
-              && o.rc.x - o.rc.w < W * 2 && o.rc.y - o.rc.h < H * 2)
-    .sort((a, b) => b.rc.depth - a.rc.depth);
-  const want = seen.slice(0, P2D_BUDGET);
-  if (P2D.focus >= 0) { const f = PHOTOS[P2D.focus]; const o = seen.find(x => x.r === f); if (o) want.unshift(o); }
-  for (let i = 0, up = 0; i < want.length && up < 3; i++) if (!want[i].r.ok) { loadPhoto2D(want[i].r); up++; }
-  let heldN = 0;
-  for (const o of PHOTOS) if (o.img) heldN++;
-  for (const o of PHOTOS) {
-    if (!o.img) continue;
-    const keep = want.some(x => x.r === o);
-    if (keep) o.offFrames = 0;
-    else if (++o.offFrames > 12 && heldN > P2D_BUDGET) { o.img = null; o.ok = false; heldN--; }   // 超预算才松开引用（12 帧宽限，够抵消边缘抖动）
-  }
-  const list = want.filter(o => o.rc).slice(0, 12);
-  /* context 没有深度缓冲，靠绘制顺序分远近：放大那张必须**最后画**，
-     否则比它近的小卡片会盖在它脸上（截图里三张幽灵卡片就是这么来的）。 */
-  { const fi = list.findIndex(o => P2D.focus === o.idx); if (fi >= 0) list.push(list.splice(fi, 1)[0]); }
-  for (const o of list){
-    const idx = o.idx, f = (P2D.focus === idx);
-    const rc = f ? photo2DFocusRect(o.r) : o.rc;
-    if (!o.r.ok) continue;
-    ctx.globalAlpha = gate * (f ? 1 : (1 - 0.78 * P2D.mix)) * 0.80;
-    const rad = Math.min(rc.w, rc.h) * 0.085;
-    roundPath(ctx, rc.x - rc.w / 2, rc.y - rc.h / 2, rc.w, rc.h, rad);
-    ctx.save(); ctx.clip();
-    const ia = o.r.img.naturalWidth / o.r.img.naturalHeight, fa = rc.w / rc.h;
-    let sw = o.r.img.naturalWidth, sh = sw * fa / ia;      // cover 裁切
-    if (sh > o.r.img.naturalHeight) { sh = o.r.img.naturalHeight; sw = sh * ia / fa; }
-    ctx.drawImage(o.r.img, (o.r.img.naturalWidth - sw) / 2, (o.r.img.naturalHeight - sh) / 2, sw, sh,
-                  rc.x - rc.w / 2, rc.y - rc.h / 2, rc.w, rc.h);
-    ctx.restore();
-    ctx.strokeStyle = f ? 'rgba(255,224,170,.72)' : 'rgba(255,219,160,.42)';
-    ctx.lineWidth = f ? 1.6 : 1.1; ctx.stroke();
-  }
-  ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'lighter';
-}
-const P2D = { focus: -1, mix: 0 };
+
 /* 圆角矩形路径：原来的 roundRect 是随祝福语精灵一起删掉的，2D 照片又要圆角，这里补一个 */
 function roundPath(g, x, y, w, h, r){
   r = Math.min(r, w / 2, h / 2);
@@ -1855,26 +1310,9 @@ function roundPath(g, x, y, w, h, r){
   g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
   g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
 }
-function hitPhoto2D(cx, cy){
-  if (MODE.gl < 0.5 || gate2DPhoto() < 0.12) return -1;   // 与 GL 版 pickPhoto 同一个门槛
-  for (let i = PHOTOS.length - 1; i >= 0; i--){
-    const r = PHOTOS[i]; if (!r.ok) continue;
-    const rc = (P2D.focus === i) ? photo2DFocusRect(r) : photo2DRect(r, 0);
-    if (rc && Math.abs(cx - rc.x) <= rc.w / 2 && Math.abs(cy - rc.y) <= rc.h / 2) return i;
-  }
-  return -1;
-}
 
-/* 2D：两行字叠在一起（sampleWord 本来是单行，v2.1 给它加了 yShift） */
-let word2D = null;
-function sampleLines(lines){
-  const out = [], n = lines.length, gap = (G.word ? G.word.h : H*0.18) * 0.72;
-  for (let i=0;i<n;i++){
-    const w = sampleWord(lines[i], X.wordGrade || 'A', (i - (n-1)/2) * gap);
-    if (w && w.pts) for (const p of w.pts) out.push(p);
-  }
-  return out.length ? { pts: out } : null;
-}
+
+
 /* [v2.11] 三段式：0 = 树，1 = 星云照片海 + 居中字，2 = 字靠左 + 照片墙（[v2.14] 手机竖屏只有前两段）。
    每次换段都把"上一段留下的放大照片"清掉——不然会带着一张放大的照片进下一段。 */
 function goStage(n){
@@ -1882,13 +1320,7 @@ function goStage(n){
   MODE.want = n > 0 ? 'text' : 'tree';                  // 旧字段留给 __dbg 与老脚本
   prepareText(); preparePhotos();
   if (GL) GL.focusPhoto(-1);
-  P2D.focus = -1;
   wallFocus(null);
-
-  if (!GL){                                                // 2D：粒子直接飞向字，树身淡出由 MODE.phase 接管
-    if (n === 2 && word2D){ seed(Math.min(1400, POOL_MAX)); SM.targets = word2D.pts; SM.targetKind = 'word'; }
-    else if (n === 0){ SM.targets = null; SM.targetKind = 'dissolve'; }
-  }
 }
 /* [v2.11] "点到字了吗"：字块的屏幕框（css px）外扩一圈。字还没拼出来（phase 太低）时不算数，
    否则刚进最后一页、在字还没成形的地方点一下就被送回树。 */
@@ -1910,31 +1342,21 @@ function onTap(cx, cy){
      [v2.14] 手机竖屏例外：整屏都是照片海，照片优先会让"点字回树"永远点不到，
      所以竖屏第二页先判字；且竖屏没有第三页，点空白就留在照片海。 */
   if (GL && GL.focus >= 0){ GL.focusPhoto(-1); lastPulse = { photo:'unfocus' }; return; }
-  if (P2D.focus >= 0){ P2D.focus = -1; return; }
   const portPhone = SPLIT && !LAND;
   if (portPhone && MODE.stage === 1 && MODE.gl > 0.5 && textHit(cx, cy)){
     goStage(0); lastPulse = { text:'home' }; return;
   }
-  if (MODE.stage > 0 && MODE.gl > 0.5){
-    if (GL){
-      const i = GL.pickPhoto(cx / (W || 1), cy / (H || 1));
-      if (i >= 0){ GL.focusPhoto(i); lastPulse = { photo:i }; return; }
-    } else {
-      const i = hitPhoto2D(cx, cy);
-      if (i >= 0){ P2D.focus = i; lastPulse = { photo:i }; return; }
-    }
+  if (GL && MODE.stage > 0 && MODE.gl > 0.5){
+    const i = GL.pickPhoto(cx / (W || 1), cy / (H || 1));
+    if (i >= 0){ GL.focusPhoto(i); lastPulse = { photo:i }; return; }
   }
   if (MODE.stage === 1){ if (!portPhone) goStage(2); return; }
   if (MODE.stage === 2){ if (textHit(cx, cy)) goStage(0); return; }
   if (GL && GL.pulse){                                  // 命中与否由 GL 侧射线求交决定（§4.4）
     const hit = GL.pulse(cx / (W||1), cy / (H||1));   // 先给指尖一记涟漪，再决定要不要炸开
     lastPulse = { gl:1, hit:!!hit, x:Math.round(cx), y:Math.round(cy) };
-    if (hit) goStage(1);                             // 只有真点到树才炸开；点夜空仍然毫无反应
-    return;
+    if (hit) goStage(1);                             // 只有真点到树才炸开；点夜空仍然毫无反应（§7-⑨）
   }
-  const hit = treeHit2D(cx, cy);                        // 2D：点空处同样毫无反应（§7-⑨）
-  if (hit){ spark2D(cx, cy); goStage(1); }
-  lastPulse = { gl:0, hit, x:Math.round(cx), y:Math.round(cy) };
 }
 
 /* ---------- 输入层：Pointer Events 优先，touch / mouse 兜底 ----------
@@ -1988,18 +1410,12 @@ function iUp(id, x, y, isTap){
   // tap 判据照抄源项目：位移 <7px 且 时长 <320ms（:893/:915）——拖动途中松手绝不该炸
   if (isTap && p.disp < 7 && performance.now() - p.tm < 320) onTap(x, y);
 }
-/* chain 模式（?mode=chain）的开场门：idle 时第一下 = 开始 + 解锁音频；
-   已经在演 = 快进一幕。注意**不 return**，同一只手势照常进轨道。 */
-function introGate(e){
-  if (INTRO_MODE !== 'chain' || SM.state === 'ready') return;
-  if (SM.state === 'idle') firstTouch(e); else fastForward();
-}
+
 
 if (window.PointerEvent && Q0('noptr') === null){   // ?noptr=1 模拟吞掉 pointer 事件的内核
   addEventListener('pointerdown', (e)=>{
     if (isUI(e.target)) return;
     pointerWorks = true; IN.pointer++;
-    introGate(e);
     iDown(e.pointerId, e.clientX, e.clientY, e.pointerType !== 'mouse');
   }, true);
   addEventListener('pointermove', (e)=>{
@@ -2013,7 +1429,6 @@ if (window.PointerEvent && Q0('noptr') === null){   // ?noptr=1 模拟吞掉 poi
 addEventListener('touchstart', (e)=>{
   /* [v2.85] 同 pointerdown：落在玻璃控件里的一律不进气泡轨道 */
   if (pointerWorks || isUI(e.target)) return; IN.touch++;
-  introGate(e);
   for (const t of e.changedTouches) iDown(t.identifier, t.clientX, t.clientY, true);
 }, { passive:true, capture:true });
 addEventListener('touchmove', (e)=>{
@@ -2031,7 +1446,6 @@ addEventListener('touchcancel', (e)=>{
 
 addEventListener('mousedown', (e)=>{
   if (pointerWorks || e.button !== 0 || isUI(e.target)) return; IN.mouse++;
-  introGate(e);
   iDown('m', e.clientX, e.clientY, false);
 }, true);
 addEventListener('mousemove', (e)=>{
@@ -2110,13 +1524,7 @@ function armGestureUnlock(){
   addEventListener('pageshow', ()=>{ if (audio.want) attemptPlay(false); });
   armRetry();
 }
-/* 首次轻触（chain 模式用） */
-function firstTouch(e){
-  // 关键：play() 必须在手势的同步调用栈里（§9.1）
-  audio.want = true;
-  attemptPlay(true);
-  start();
-}
+
 /* 音乐开关（§9）[v2.26] 图标颜色即状态：播放白色高亮、暂停变灰（#music.muted），不再画斜线 */
 function setMusicUI(on){
   const btn = $('#music'); if (!btn) return;
@@ -2205,9 +1613,8 @@ $('#music').addEventListener('click', (e)=>{
    要点是把所有会干扰的状态先清干净（照片放大、照片墙、阶段/相位/机位），
    否则生长动画会叠在星云或文字上。系统开了"减弱动态"就直接落终态，不硬播。 */
 function replayIntro(){
-  if (!GL || MODE.hold) return;                    // 2D 降级 / ?morph= 取证模式不参与
+  if (!GL || MODE.hold) return;                    // GL 还没起来 / ?morph= 取证模式不参与
   if (GL.focusPhoto) GL.focusPhoto(-1);
-  P2D.focus = -1;
   wallFocus(null);
   goStage(0);                                      // stage=0、want='tree'
   MODE.phase = 0; MODE.pan = 0; MODE.wall = 0; MODE.ret = null;   // 立刻回到"树"，不走化回过渡
@@ -2691,65 +2098,33 @@ function loadFonts(){
   });
 }
 
-function runStageDebug(st){
-  if (st === 'ready'){ finishIntro(); return; }
-  if (!['sparks','sledge','tree','word'].includes(st)) return;
-  seed(2200); SM.state = st; SM.stageStart = performance.now();
-  SM.hold = !!Q.get('hold'); setTarget(st);
-  document.getElementById('corner').classList.add('on');
-}
 
-/* ---------- 粒子播种：开场从散星开始 ---------- */
-function seed(count){
-  for (let i=0;i<count;i++){
-    const p = get(); if (!p) break;
-    const a = Math.random()*6.2832, r = Math.random()*Math.max(W,H)*0.7;
-    p.x = W/2 + Math.cos(a)*r; p.y = H/2 + Math.sin(a)*r*0.7;
-    p.vx = (Math.random()-0.5)*30; p.vy = (Math.random()-0.5)*30;
-    p.a = 0.35 + Math.random()*0.55;
-  }
-}
 
 /* ---------- 启动 ---------- */
-/* 调试钩子（不参与正式体验）：?stage=tree|sledge|word|ready&grade=A|B&C */
-if (Q.get('grade')) X.wordGrade = Q.get('grade');
-addEventListener('resize', ()=>{ resize(); if (wordPts){ wordPts=null; if (SM.state!=='idle') ensureWord(); } });
+/* 调试钩子：?mode=direct 跳过生长、?morph=0~1 把相位钉死、?gldebug=1 打日志、
+   ?split=1|0 强制分栏、?noptr=1 只用兜底输入。
+   随 2D 兜底删掉的：?stage=（那一幕一幕是 2D 粒子链）、?grade=（2D 拼字的三档）、
+   ?gl2d=（强制看 2D）、?glhold=（关掉帧率降档，本来就没有降档了）。 */
+addEventListener('resize', ()=>resize());
 /* iOS：地址栏收放只发 visualViewport 的 resize，window 的那条高度还是旧值 */
 if (window.visualViewport) window.visualViewport.addEventListener('resize', ()=>resize());
 resize();
 fillChrome();
-loadFonts().then(ok=>{
-  wordPts = null;                       // 字体状态变了就重采一次（只在开场前）
-  if (INTRO_MODE !== 'chain' && !Q.get('stage')){
-    const grow = INTRO_MODE === 'grow' && !reduce && !MODE.hold;
-    if (grow) goGrow(); else goDirect();      // ← 打开就是这张画面（grow 时先长出来）
-    armGestureUnlock();
-    if (MODE.hold) { prepareText(); preparePhotos(); }
-    else {
-      /* [v2.73] 照片**提前到开场期**就装：原来要等生长动画播完（GROW_MS+400 ≈ 4.6 秒）才开始，
-         于是照片请求到第 7 秒才发出、照片海要 9 秒多才齐。现在开场一开始就装，下载和树生长并行
-         （实测照片请求从 ~7s 提前到 ~1s）。代价是开场那几秒多几次纹理上传，可能略微掉帧。
-         文字采样仍然推迟——它要上传 3MB attribute，那个才是真容易卡的一步。 */
-      setTimeout(() => {
-        preparePhotos();
-      }, 120);
-      setTimeout(() => { prepareText(); }, grow ? GROW_MS + 400 : 1400);
-    }
-    const st = Q.get('stage');
-    if (st) runStageDebug(st);           // 仍然允许 ?stage=word 之类单独调试某一幕
-    return;
+tryGL();          // 必须在 resize/各 const 都就位之后再起（afterGL 会读 MODE 与照片表）
+loadFonts().then(()=>{
+  const grow = INTRO_MODE === 'grow' && !reduce && !MODE.hold;
+  if (grow) goGrow(); else goDirect();      // ← 打开就是这张画面（grow 时先螺旋长出来）
+  armGestureUnlock();
+  if (MODE.hold){ prepareText(); preparePhotos(); }      // ?morph= 取证：直接备好字和照片
+  else {
+    /* [v2.73] 照片**提前到开场期**就装：原来要等生长动画播完（GROW_MS+400 ≈ 4.6 秒）才开始，
+       于是照片请求到第 7 秒才发出、照片海要 9 秒多才齐。现在开场一开始就装，下载和树生长并行
+       （实测照片请求从 ~7s 提前到 ~1s）。代价是开场那几秒多几次纹理上传，可能略微掉帧。
+       文字采样仍然推迟——它要上传 3MB attribute，那个才是真容易卡的一步。 */
+    setTimeout(preparePhotos, 120);
+    setTimeout(prepareText, grow ? GROW_MS + 400 : 1400);
   }
-  if (SM.state==='idle') setTarget('sparks');
-  if (reduce){ seed(0); finishIntro(); }
-  // 调试：直接落到某一幕（弹簧需要时间收敛，截图时给足预算）
-  const st = Q.get('stage');
-  if (st === 'ready') finishIntro();
-  else if (['sparks','sledge','tree','word'].includes(st)) runStageDebug(st);
 });
-if (INTRO_MODE === 'chain'){
-  setTarget('sparks');
-  armGestureUnlock();          // [v2.22] chain 模式同样保持手势补放 + 轮询兜底
-}
 resize();            // visualViewport 首帧可能还没落定，启动时再量一次
 requestAnimationFrame(loop);
 
