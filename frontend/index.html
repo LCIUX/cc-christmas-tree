@@ -251,11 +251,11 @@ html.touch #dock .dsep{display:block}
   color:#fff;font-size:16px;line-height:1;cursor:pointer;display:grid;place-items:center
 }
 .uback:active{background:rgba(255,255,255,.2)}
-/* 预览底板：图按原比例居中放在深色托上。托比图大出来的那几像素边是故意的——
-   横图/竖图/方图都完整可见，不需要靠裁切去凑一个整齐的外框。 */
-#u-shot{position:relative;margin:0;padding:6px;border-radius:12px;
-  display:none;place-items:center;min-height:96px;background:rgba(0,0,0,.30);
-  box-shadow:0 0 0 1px rgba(255,255,255,.18)}
+/* 预览容器：**不描边、不垫底色**（用户要的），底板就是一张紧贴在图外面的壳——
+   padding:0、无 background、无那圈 1px 亮边，圆角由 overflow:hidden 直接切图片自己。
+   横图/竖图/方图都按原比例完整显示（见下面 img 的 max-* 夹取）。 */
+#u-shot{position:relative;margin:0;padding:0;border-radius:12px;overflow:hidden;
+  display:none;place-items:center}
 /* 预览图右上角的红色叉叉：只在有图时出现（跟着 #u-shot.on 走，不用 JS 管显隐）。
    它是"移除这张图"，不是"关掉弹窗"，所以做成实色红点而不是又一块玻璃——一眼读得出是删除。 */
 #u-clear{
@@ -272,7 +272,7 @@ html.touch #dock .dsep{display:block}
 /* object-fit:cover 会把截图裁掉一块——聊天/游戏截图的看点往往就在边上，不能裁。
    现在由 max-width/max-height 夹住、宽高自动按比例走：整张全在，一像素都不少。 */
 #u-shot img{display:block;width:auto;height:auto;max-width:100%;
-  max-height:min(58vh,320px);object-fit:contain;border-radius:8px}
+  max-height:min(58vh,320px);object-fit:contain}
 /* 内边距四边对齐（原来底部留了 26px 给"贴在框底的那行提示"——提示已经不在那儿了，
    那 26px 就变成用户说的"图片下方一大块空白"）。
    min-height 也去掉：文字档的高度由 textarea 自己撑，图片档由预览图撑。 */
