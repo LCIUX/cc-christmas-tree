@@ -251,8 +251,20 @@ html.touch #dock .dsep{display:block}
   color:#fff;font-size:16px;line-height:1;cursor:pointer;display:grid;place-items:center
 }
 .uback:active{background:rgba(255,255,255,.2)}
-#u-shot{display:none;margin:0 0 8px;border-radius:12px;overflow:hidden;
+#u-shot{display:none;position:relative;margin:0 0 8px;border-radius:12px;overflow:hidden;
   box-shadow:0 0 0 1px rgba(255,255,255,.18)}
+/* 预览图右上角的红色叉叉：只在有图时出现（跟着 #u-shot.on 走，不用 JS 管显隐）。
+   它是"移除这张图"，不是"关掉弹窗"，所以做成实色红点而不是又一块玻璃——一眼读得出是删除。 */
+#u-clear{
+  position:absolute;top:6px;right:6px;width:24px;height:24px;display:none;place-items:center;
+  border:0;border-radius:50%;background:#e8483c;color:#fff;cursor:pointer;
+  font:700 13px/1 -apple-system,"Segoe UI",sans-serif;
+  box-shadow:0 2px 8px rgba(0,0,0,.55),0 0 0 1.5px rgba(255,255,255,.28);
+  touch-action:auto;transition:transform .12s ease,background .12s ease
+}
+#u-shot.on #u-clear{display:grid}
+#u-clear:hover{background:#ff5a4d}
+#u-clear:active{transform:scale(.88)}
 #u-shot.on{display:block}
 #u-shot img{display:block;width:100%;max-height:132px;object-fit:cover}
 .ubox{position:relative;margin:0 2px 10px;padding:10px 12px 26px;border-radius:16px;min-height:132px}
@@ -590,7 +602,10 @@ html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-
   </defs></svg>
       <span class="gsheen"></span><span class="grim"></span>
       <textarea id="u-body" rows="5" maxlength="300" aria-label="心里话"></textarea>
-      <div id="u-shot"><img id="u-shot-img" alt=""></div>
+      <div id="u-shot">
+        <img id="u-shot-img" alt="">
+        <button id="u-clear" type="button" aria-label="移除这张图">&#10005;</button>
+      </div>
       <p id="u-note" role="status" aria-live="polite"></p>
     </div>
     <div class="ufoot">
@@ -2232,6 +2247,10 @@ requestAnimationFrame(loop);
     menu.style.display = 'none'; form.classList.add('on');
     title.textContent = k === 'image' ? '分享一张照片' : '写一段心里话';
     bodyEl.style.display = k === 'image' ? 'none' : '';
+    /* 修一个 bug：预览图以前只由 "选完图那一刻" 加 .on，切到文字档时没人摘掉它，
+       于是"选了图没送 → 再点写一段心里话"框里还挂着那张图。
+       现在预览显示与否由**当前是哪一档**决定：只有图片档且真有已选文件才亮。 */
+    shot.classList.toggle('on', k === 'image' && !!picked);
     prog('送出'); say('');
     if (window.glassSync) window.glassSync(document.querySelector('.ubox'));   // 换档高度变了，位移图重算一次
   }
@@ -2254,6 +2273,16 @@ requestAnimationFrame(loop);
     if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); el.click(); }
   }));
   back.addEventListener('click', showMenu);
+  /* 红色叉叉 = 把已选的图丢掉、退回两个选项那一屏。对象 URL 一定要 revoke，
+     不然每换一张图就在内存里留一张整图（手机上几 MB 一张）。 */
+  $('u-clear').addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (busy) return;
+    if (shotUrl){ URL.revokeObjectURL(shotUrl); shotUrl = ''; }
+    picked = null; fileEl.value = '';
+    shotImg.removeAttribute('src'); shot.classList.remove('on');
+    showMenu(); say('');
+  });
 
   /* ---- 选图：先本地看一眼再送，取消选择就退回菜单 ---- */
   fileEl.addEventListener('change', () => {
