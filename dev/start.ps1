@@ -6,11 +6,11 @@
 # What it does:
 #   1. finds Python (py -3 / python) and creates .venv in the repo root if missing
 #   2. pip install -r backend\requirements.txt  + pgserver   (skipped when unchanged)
-#   3. runs dev\up.py, which starts everything and opens the page in your browser
+#   3. runs main.py (repo root) with --open, which starts everything and opens the page
 #
-# To pass flags (--reset, --local-only, --site-port ...), call up.py with the venv
-# python directly:
-#   .venv\Scripts\python.exe dev\up.py --reset
+# In PyCharm you can skip this script entirely: select .venv as the interpreter and
+# run main.py. To pass flags, call it with the venv python directly:
+#   .venv\Scripts\python.exe main.py --reset
 #
 # This script needs no admin rights and stores no secrets beyond backend\.env
 # (git-ignored). Console text is ASCII: Windows consoles are cp936 by default.
@@ -80,7 +80,7 @@ if ($need) {
 
 # --- 3. up -----------------------------------------------------------------
 Write-Host ''
-& $pyexe 'dev\up.py'
+& $pyexe 'main.py' '--open'
 $code = $LASTEXITCODE
 Write-Host ''
 if ($code -ne 0) { Write-Host ('dev server exited with code ' + $code) }

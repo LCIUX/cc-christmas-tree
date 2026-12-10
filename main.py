@@ -1,0 +1,522 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""main.py —— 一条命令启动全部后端服务（PyCharm 里右键 Run 就行）。
+
+跑起来之后一共有三样东西，都在这个进程管下：
+
+  1. PostgreSQL 16      pgserver 内嵌的二进制，数据在 .devdb/（不用装数据库、不用 docker）
+                        —— 如果 backend/.env 里已经写了 DATABASE_URL，就直接用你的库
+  2. FastAPI 接口        python -m uvicorn backend.main:app  ->  http://127.0.0.1:8080
+  3. 静态站 + /api 反代   http://127.0.0.1:8765/  ← 打开这个网址看页面
+
+停止：在这个窗口按 Ctrl+C（PyCharm 里点红色 Stop）。三样一起停，数据留在 .devdb/。
+
+为什么 3 要自己搭一层反代，而不是让页面直接打 :8080：
+那样前端用的就是它上线后的默认值 apiBase = "/api"（同源），本地跑的路径和将来 nginx
+之后的完全一样；否则"跨端口 + CORS"这条分支只在你这台机器上生效，等于没测。
+
+命令行参数全部可选，直接 Run 就用默认值：
+    --open              启动完成后自动打开浏览器（dev\\start.bat 会带这个；自己反复重跑时别带，
+                        否则每跑一次多开一个标签页）
+    --no-site           只起数据库 + 接口（页面用别的方式发）
+    --reload            uvicorn 热重载后端代码
+    --migrate           启动前显式跑一次迁移并把 SQL 结果打出来（平时由 AUTO_MIGRATE 在进程内做）
+    --reset             先删掉 .devdb 和 backend/data，从空库空盘开始
+    --keep-db           退出时不关内嵌 PostgreSQL，方便另一个终端继续用 backend.cli
+    --site-port / --api-port / --db-dir / --media-dir  换端口和目录
+    --local-only        静态站只听 127.0.0.1（手机就连不上）
+
+控制台打印刻意避开 emoji 和箭头：cmd 默认 cp936，那些字符会乱码甚至抛 UnicodeEncodeError。
+中文本身没问题（两个控制台都能显示）。完整的中文说明在 dev/README.md。
+"""
+from __future__ import annotations
+
+import argparse
+import atexit
+import json
+import mimetypes
+import os
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+import webbrowser
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+FRONTEND = ROOT / "frontend"
+ENV_FILE = ROOT / "backend" / ".env"
+RUN_FILE_NAME = "run.json"
+
+# 转发时不该原样带过去的头部（逐跳头部 + 会让我们看不明白的两个）
+_STRIP_REQ = {"host", "connection", "keep-alive", "content-length", "accept-encoding",
+              "proxy-connection", "te", "trailers", "upgrade"}
+_STRIP_RESP = {"connection", "keep-alive", "content-length", "transfer-encoding", "upgrade",
+               "proxy-authenticate", "proxy-authorization", "date", "server"}
+
+log = lambda *a: print(*a, flush=True)
+
+
+# --------------------------------------------------------------------------- #
+#  数据库
+# --------------------------------------------------------------------------- #
+def read_env_file(path: Path) -> dict:
+    """只读 key=value，够 .env 用了；注释和空行跳过。"""
+    out = {}
+    if not path.exists():
+        return out
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        out[k.strip()] = v.strip().strip('"').strip("'")
+    return out
+
+
+def start_pg(args, cur: dict):
+    """返回 (dsn, pgserver 对象或 None)。pgserver 起不来时给一条人能执行的退路。"""
+    if cur.get("DATABASE_URL"):
+        log("[db] using DATABASE_URL from backend/.env (your own PostgreSQL)")
+        return cur["DATABASE_URL"], None
+
+    try:
+        import pgserver
+    except ImportError:
+        log("[db] pgserver is not installed. Two ways forward:")
+        log("       pip install pgserver        (one command, embedded PostgreSQL 16)")
+        log("   or write DATABASE_URL=... into backend/.env to use your own PostgreSQL")
+        sys.exit(2)
+
+    pgdir = Path(args.db_dir).resolve()
+    pgdir.mkdir(parents=True, exist_ok=True)
+    log(f"[db] starting embedded PostgreSQL 16 in {pgdir} ...")
+    t0 = time.time()
+    srv = pgserver.get_server(str(pgdir), cleanup_mode=None)
+    try:                                   # 首次建库；已存在会报错，忽略即可
+        srv.psql("CREATE DATABASE giftwall")
+        log("[db] created database giftwall")
+    except Exception:
+        log("[db] database giftwall already exists")
+    log(f"[db] ready in {time.time() - t0:.1f}s")
+    return srv.get_uri("giftwall"), srv
+
+
+def ensure_env_file(cur: dict, dsn: str, token: str, data_dir: str) -> None:
+    """没有 .env 才生成；有就一个字节都不动（那可能是你自己改过的）。"""
+    if ENV_FILE.exists():
+        return
+    head = ("# 本地开发用的配置。这个文件在 .gitignore 里，不会进仓库。\n"
+            "# 键的完整列表见 backend/.env.example，分层含义见 backend/README.md。\n")
+    vals = {"DATABASE_URL": dsn, "ADMIN_TOKEN": token, "DATA_DIR": data_dir,
+            "AUTO_MIGRATE": "1", "SITE_NAME": "tingting-dev", "REQUIRE_APPROVAL": "0"}
+    ENV_FILE.write_text(head + "\n" + "".join(f"{k}={v}\n" for k, v in vals.items()),
+                        encoding="utf-8")
+    log(f"[db] wrote {ENV_FILE.relative_to(ROOT)}")
+
+
+def backend_env(dsn: str, token: str, data_dir: str) -> dict:
+    env = dict(os.environ)
+    env.update({"DATABASE_URL": dsn, "ADMIN_TOKEN": token, "DATA_DIR": data_dir,
+                "AUTO_MIGRATE": "1", "BEHIND_PROXY": "1",
+                "SITE_NAME": os.environ.get("SITE_NAME", "tingting-dev")})
+    return env
+
+
+# --------------------------------------------------------------------------- #
+#  子进程别变成孤儿
+# --------------------------------------------------------------------------- #
+class ChildKeeper:
+    """两件保险，专门对付"主进程被硬杀，uvicorn 和 postgres 还活着占着端口"：
+
+    A. Windows 的 Job Object：把子进程挂进一个带 KILL_ON_JOB_CLOSE 的作业里，
+       主进程一死（PyCharm 的红色 Stop 就是硬杀，不走 atexit）系统连带杀掉子进程。
+    B. .devdb/run.json 记下子进程 pid：万一 A 在这台机器上不生效，下一次启动时
+       发现端口被占、而占端口的正是我们自己记过的 pid，就先收掉它再继续。
+
+    A 只在 Windows 生效，失败就安静退到 B——没有 pywin32 也能跑。
+    """
+
+    def __init__(self, run_file: Path):
+        self.run_file = run_file
+        self.children: dict[str, int] = {}
+        self._job = None
+        self._basic = None
+        self.load_stale()
+
+    # --- A. job object ------------------------------------------------------
+    def _make_job(self):
+        if os.name != "nt" or self._job is not None:
+            return self._job
+        import ctypes
+        from ctypes import wintypes
+
+        class BASIC(ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_longlong),
+                        ("PerJobUserTimeLimit", ctypes.c_longlong),
+                        ("LimitFlags", wintypes.DWORD),
+                        ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t),
+                        ("ActiveProcessLimit", wintypes.DWORD),
+                        ("Affinity", ctypes.c_size_t),
+                        ("PriorityClass", wintypes.DWORD),
+                        ("SchedulingClass", wintypes.DWORD)]
+
+        class EXT(ctypes.Structure):
+            _fields_ = [("BasicLimitInformation", BASIC),
+                        ("IoInfo", ctypes.c_size_t * 4),
+                        ("ProcessMemoryLimit", ctypes.c_size_t),
+                        ("JobMemoryLimit", ctypes.c_size_t),
+                        ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                        ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateJobObjectW.restype = wintypes.HANDLE
+        h = kernel.CreateJobObjectW(None, None)
+        if not h:
+            return None
+        info = EXT()
+        info.BasicLimitInformation.LimitFlags = 0x2000      # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        ok = kernel.SetInformationJobObject(
+            wintypes.HANDLE(h), 2, ctypes.byref(info), ctypes.sizeof(info))    # 2 = ExtendedLimitInformation
+        if not ok:
+            kernel.CloseHandle(wintypes.HANDLE(h))
+            return None
+        kernel.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        self._basic = (kernel, ctypes)
+        self._job = h
+        return h
+
+    def spawn(self, name: str, argv: list, env: dict) -> subprocess.Popen:
+        p = subprocess.Popen(argv, cwd=str(ROOT), env=env)
+        self.children[name] = p.pid
+        if os.name == "nt":
+            try:
+                job = self._make_job()
+                if job:
+                    kernel, ctypes = self._basic
+                    kernel.AssignProcessToJobObject(wintypes_handle(job),
+                                                    wintypes_handle(int(p._handle)))
+            except Exception as e:                          # 挂不上就算了，还有 B 兜底
+                log(f"[dev] job object not available ({e}); Ctrl+C still works")
+        self.save()
+        return p
+
+    def close(self):
+        if self._job is not None:
+            try:
+                import ctypes
+                ctypes.WinDLL("kernel32").CloseHandle(self._job)
+            except Exception:
+                pass
+            self._job = None
+
+    # --- B. pid 记录 --------------------------------------------------------
+    def save(self):
+        try:
+            self.run_file.parent.mkdir(parents=True, exist_ok=True)
+            self.run_file.write_text(json.dumps(self.children), encoding="utf-8")
+        except OSError:
+            pass
+
+    def load_stale(self):
+        self.stale = {}
+        try:
+            self.stale = {k: int(v) for k, v in json.loads(self.run_file.read_text()).items()}
+        except Exception:
+            self.stale = {}
+
+    def pid_alive(self, pid: int) -> bool:
+        if os.name == "nt":
+            import ctypes
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            h = ctypes.windll.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+            if not h:
+                return False
+            code = ctypes.c_ulong()
+            ok = ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(code))
+            ctypes.windll.kernel32.CloseHandle(h)
+            return bool(ok and code.value == 259)           # STILL_ACTIVE
+        try:
+            os.kill(pid, 0)
+            return True
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        except OSError:
+            return False
+
+    def reap_stale(self, ports: dict) -> None:
+        """端口被占，且占端口的进程是我们自己上次记下的 —— 收掉它。不是我们的就别乱杀。"""
+        for name, pid in sorted(self.stale.items()):
+            if pid == os.getpid() or not self.pid_alive(pid):
+                continue
+            log(f"[dev] a previous run left {name} alive (pid {pid}) - stopping it")
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+        t0 = time.time()
+        while time.time() - t0 < 8:
+            if all(port_free(p) for p in ports.values()):
+                return
+            time.sleep(0.3)
+        for p in ports.values():
+            if not port_free(p):
+                log(f"[dev] port {p} is still busy - it is held by something we did not start.")
+                log(f"      change ours instead:  python main.py --api-port {p + 1}")
+                sys.exit(5)
+
+
+def wintypes_handle(value):
+    import ctypes
+    from ctypes import wintypes
+    return wintypes.HANDLE(value)
+
+
+# --------------------------------------------------------------------------- #
+#  静态站 + /api 反代
+# --------------------------------------------------------------------------- #
+class DevHandler(SimpleHTTPRequestHandler):
+    """GET 走 frontend/，/api* 丢给 uvicorn。只做本地开发需要的那点事。"""
+
+    api_base = "http://127.0.0.1:8080"
+
+    def translate_path(self, path):
+        return super().translate_path(path.split("?", 1)[0].split("#", 1)[0])
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")       # 本地永远要最新的那份
+        super().end_headers()
+
+    def do_POST(self):    self._proxy()
+    def do_PUT(self):     self._proxy()
+    def do_PATCH(self):   self._proxy()
+    def do_DELETE(self):  self._proxy()
+    def do_OPTIONS(self): self._proxy()
+
+    def do_GET(self):
+        if self.path.startswith("/api"):
+            self._proxy()
+        else:
+            super().do_GET()
+
+    def _proxy(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(n) if n else None
+        headers = {k: v for k, v in self.headers.items() if k.lower() not in _STRIP_REQ}
+        headers["X-Forwarded-For"] = "127.0.0.1"
+        headers["X-Forwarded-Proto"] = "http"
+        headers["Host"] = self.headers.get("Host") or "127.0.0.1"
+        req = urllib.request.Request(self.api_base + self.path, data=body,
+                                     method=self.command, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=300) as r:
+                self._relay(r.status, r.headers, r.read())
+        except urllib.error.HTTPError as e:                 # 4xx/5xx 也是合法响应，原样转
+            self._relay(e.code, e.headers, e.read())
+        except Exception as e:                              # 后端没起来 / 连不上
+            payload = json.dumps({"error": {
+                "code": "bad_gateway",
+                "message": "后端进程没在跑（dev 代理连不上 " + self.api_base + "）。"
+                           "看一下 main.py 那个窗口有没有报错。",
+                "detail": {"proxy": str(e)[:200]},
+            }}, ensure_ascii=False).encode("utf-8")
+            self._relay(502, {"Content-Type": "application/json; charset=utf-8"}, payload)
+
+    def _relay(self, status, headers, payload):
+        self.send_response(status)
+        for k, v in (headers.items() if headers else []):
+            if k.lower() not in _STRIP_RESP:
+                self.send_header(k, v)
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(payload)
+
+    def log_message(self, fmt, *a):
+        pass                                          # 全部自己管，别让 BaseHTTPRequestHandler 刷屏
+
+    def log_request(self, code='-', size='-'):
+        if self.path.startswith("/api"):
+            log(f"[api ] {self.command} {self.path} -> {code}")
+
+    def log_error(self, fmt, *a):
+        log(f"[api ] {self.command} {self.path} -> {fmt % a}")
+
+
+def port_free(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1", port)) != 0
+
+
+def lan_ip() -> str:
+    """挑一个本机对外网卡的地址给手机用（不真发包）。"""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("8.8.8.8", 53))
+            return s.getsockname()[0]
+        except OSError:
+            return "127.0.0.1"
+
+
+def wait_api(base: str, proc: subprocess.Popen, timeout: float = 120.0) -> bool:
+    t0, last = time.time(), ""
+    while time.time() - t0 < timeout:
+        if proc.poll() is not None:
+            log(f"[api] uvicorn exited early with code {proc.returncode}")
+            return False
+        try:
+            with urllib.request.urlopen(base + "/api/healthz", timeout=3) as r:
+                if r.status == 200:
+                    log("[api] healthy")
+                    return True
+                last = f"healthz -> {r.status}"
+        except Exception as e:
+            last = str(e)[:120]
+        time.sleep(0.25)
+    log(f"[api] NOT ready after {timeout:.0f}s ({last})")
+    return False
+
+
+# --------------------------------------------------------------------------- #
+def main() -> int:
+    ap = argparse.ArgumentParser(description="start the whole backend (embedded PostgreSQL + API) and the local site")
+    ap.add_argument("--site-port", type=int, default=8765)
+    ap.add_argument("--api-port", type=int, default=8080)
+    ap.add_argument("--db-dir", default=str(ROOT / ".devdb"))
+    ap.add_argument("--media-dir", default=str(ROOT / "backend" / "data"))
+    ap.add_argument("--reset", action="store_true", help="delete .devdb and the media dir first")
+    ap.add_argument("--open", dest="open_browser", action="store_true", help="open the page when ready")
+    ap.add_argument("--no-site", action="store_true", help="only database + API")
+    ap.add_argument("--reload", action="store_true", help="uvicorn autoreload")
+    ap.add_argument("--migrate", action="store_true", help="run backend.cli migrate explicitly before starting")
+    ap.add_argument("--keep-db", action="store_true")
+    ap.add_argument("--local-only", action="store_true")
+    args = ap.parse_args()
+
+    for mod, why in (("fastapi", "pip install -r backend/requirements.txt"),
+                     ("uvicorn", "pip install -r backend/requirements.txt"),
+                     ("psycopg", "pip install -r backend/requirements.txt"),
+                     ("PIL", "pip install -r backend/requirements.txt")):
+        try:
+            __import__(mod)
+        except ImportError:
+            log(f"[env] missing module {mod!r}. In PyCharm select the .venv interpreter, or run:")
+            log(f"      {why}")
+            log("      pip install pgserver")
+            return 2
+
+    db_dir = Path(args.db_dir).resolve()
+    media_dir = Path(args.media_dir).resolve()
+    if args.reset:
+        import shutil
+        for d in (db_dir, media_dir):
+            if d.exists():
+                log(f"[reset] removing {d}")
+                shutil.rmtree(d, ignore_errors=True)
+
+    keeper = ChildKeeper(db_dir / RUN_FILE_NAME)
+    ports = {"api": args.api_port}
+    if not args.no_site:
+        ports["site"] = args.site_port
+    if not all(port_free(p) for p in ports.values()):
+        keeper.reap_stale(ports)
+
+    cur = read_env_file(ENV_FILE)
+    token = cur.get("ADMIN_TOKEN") or "".join("%02x" % b for b in os.urandom(16))
+    dsn, srv = start_pg(args, cur)
+    env = backend_env(dsn, token, str(media_dir))
+    ensure_env_file(cur, dsn, token, str(media_dir))
+    api_base = f"http://127.0.0.1:{args.api_port}"
+
+    if args.migrate:
+        log("[db] python -m backend.cli migrate")
+        if subprocess.run([sys.executable, "-m", "backend.cli", "migrate"],
+                           cwd=str(ROOT), env=env).returncode != 0:
+            log("[db] migrate failed - see the output above")
+            return 3
+
+    uv = [sys.executable, "-m", "uvicorn", "backend.main:app",
+          "--host", "127.0.0.1", "--port", str(args.api_port), "--log-level", "info"]
+    if args.reload:
+        uv.append("--reload")
+    log(f"[api] uvicorn -> {api_base}   docs: {api_base}/api/docs")
+    child = keeper.spawn("uvicorn", uv, env)
+    atexit.register(keeper.close)
+
+    httpd = None
+    try:
+        if not wait_api(api_base, child):
+            return 4
+
+        if not args.no_site:
+            for ext, mime in ((".webp", "image/webp"), (".woff2", "font/woff2"),
+                              (".mp3", "audio/mpeg"), (".svg", "image/svg+xml"),
+                              (".js", "text/javascript; charset=utf-8")):
+                mimetypes.add_type(mime, ext)
+            DevHandler.api_base = api_base
+            host = "127.0.0.1" if args.local_only else "0.0.0.0"
+            httpd = ThreadingHTTPServer((host, args.site_port),
+                                        lambda *a, **kw: DevHandler(*a, directory=str(FRONTEND), **kw))
+            httpd.daemon_threads = True
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+
+        origin = f"http://127.0.0.1:{args.site_port}"
+        log("")
+        log("=" * 68)
+        if not args.no_site:
+            log("  页面地址   http://127.0.0.1:%d/" % args.site_port)
+            if not args.local_only:
+                log("  手机同 Wi-Fi      http://%s:%d/" % (lan_ip(), args.site_port))
+        log("  接口地址   %s/api     Swagger: %s/api/docs" % (api_base, api_base))
+        log("  数据库     %s" % dsn.rsplit("@", 1)[-1])
+        log("  ADMIN_TOKEN  %s" % token)
+        log("  Ctrl+C / PyCharm Stop = 全部停掉（数据留在 %s）" % db_dir.name)
+        log("=" * 68)
+        if args.open_browser:
+            webbrowser.open(origin + "/")
+
+        while child.poll() is None:
+            time.sleep(0.4)
+        log("[api] uvicorn exited with code %s" % child.returncode)
+        return 1 if child.returncode else 0
+    except KeyboardInterrupt:
+        log("")
+        log("[dev] stopping ...")
+        return 0
+    finally:
+        if httpd is not None:
+            httpd.shutdown()
+        if child.poll() is None:
+            child.terminate()
+            for _ in range(60):
+                if child.poll() is not None:
+                    break
+                time.sleep(0.1)
+            if child.poll() is None:
+                child.kill()
+        keeper.children.clear()          # 记录清了，下次启动就不会去杀一个不相关的同 pid
+        keeper.save()
+        keeper.close()
+        if srv is not None:
+            # 默认顺手停掉内嵌 PostgreSQL；--keep-db 时留着，方便另一个终端跑 backend.cli
+            if args.keep_db:
+                log("[db] postgres left running (--keep-db). Data: %s" % db_dir)
+            else:
+                try:
+                    srv.cleanup()
+                    log("[db] postgres stopped (data kept in %s)" % db_dir)
+                except Exception as e:
+                    log("[db] cleanup note: %s" % e)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
