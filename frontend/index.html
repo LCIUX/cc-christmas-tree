@@ -376,6 +376,16 @@ html.touch #dock .dsep{display:block}
 .glass.gflat{
   background:linear-gradient(160deg,rgba(255,255,255,.13),rgba(255,255,255,.05) 46%,rgba(8,14,22,.24))
 }
+/* 同一件事在**任何内核**上都得成立：iPhone 走不到 glassButtons()（1799 行对 webkit 直接 return），
+   那边只有 .glass 的磨砂兜底，而"三层嵌套 backdrop-blur"在手机上同样是每帧回读 + 每层物化——
+   iOS 也一样卡。所以这条媒体查询把内层两块在触屏上统一摘掉 backdrop-filter，只留面板那一层。
+   !important 是必要的：Chrome 里那份 url() 是 JS 写进 style 属性的，不用 !important 压不住。 */
+@media (pointer:coarse){
+  .ubox,.usend{
+    -webkit-backdrop-filter:none; backdrop-filter:none !important;
+    background:linear-gradient(160deg,rgba(255,255,255,.13),rgba(255,255,255,.05) 46%,rgba(8,14,22,.24))
+  }
+}
 /* CSS 旋转兜底：整个 body 顺时针转 90°，宽高由 JS 按 visualViewport 实时写
    （iOS 的 vh 含工具栏，按它量会拉伸画布）。输入坐标在 toLocal 里反算。 */
 html.rotl body{transform-origin:0 0;transform:rotate(90deg) translateY(-100%)}
@@ -967,20 +977,25 @@ function glTick(now, dt){
   GL.frame(dt * 1000);
 }
 
-/* ---------- 弹窗静帧（手机档）----------
+/* ---------- 弹窗静帧（所有设备一视同仁）----------
    backdrop-filter 贵，不是贵在滤镜本身，而是贵在**身后每帧都在变**：Skia 缓存一条滤镜结果的
    键里带着源内容版本号（srcGenID），身后那张 canvas 一动版本号就变，整条
-   3×feDisplacementMap 链每帧从头重算。沙箱受控实测（同一套三层嵌套链，CPU 核秒）：
-     背景静止 ×0.49 · 背景每帧变 ×1.43 · 每帧还重写位移图 ×3.91
-   所以弹窗一开就把画面压到 ~12fps：剩下那 48 帧 backdrop 一模一样，玻璃基本不要钱。
-   代价是弹窗后面的树变成慢动作——只在 pointer:coarse 上启用，桌面不受影响。 */
-const CALM_MS = 83;                       // ≈12fps
-let uiCalm = false, calmNext = 0, calmAcc = 0;
+   3×feDisplacementMap 链每帧从头重算，一次都命中不了缓存。沙箱受控实测（同一套三层嵌套链，
+   6 秒 CPU 核秒）：背景静止 ×0.49 · 背景每帧变 ×1.43 · 每帧还重写位移图 ×3.91。
+   所以"便宜的做法"不是少画几帧（12fps 仍要重算 12 次），而是**弹窗开着就完全停帧**：
+   那一块 backdrop 保持打开瞬间的样子，滤镜结果整段复用，玻璃的成本掉到接近零。
+   树/星野在关掉弹窗后立刻接着动，`dtr` 每帧重算所以不会攒出一帧跳变。
+   代价是弹窗期间背景是静止画面——用户 2026-12-10 的要求是"不论什么系统都不能卡"，
+   所以这里不按 pointer 分档：弱笔记本、平板、安卓、iPhone 一起受益，桌面也一样静帧。
+   想只给触屏静帧：把 open() 里改成 `if (COARSE) setUiCalm(true)`。 */
+let uiCalm = false;
+let calmHold = 0;      // 有人正在拖背景时临时解禁（见 iDown），否则"拖了不动"看起来像卡死
 function setUiCalm(on){
   if (uiCalm === on) return;
-  uiCalm = on; calmNext = 0; calmAcc = 0;
+  uiCalm = on;
   /* cornerSheen 动的是 background-position（不是可合成属性）→ 每帧重绘一个带两层
-     drop-shadow 的 background-clip:text 元素，而它就压在面板身后，是第二个"必变源"。 */
+     drop-shadow 的 background-clip:text 元素，而它就压在面板身后，是 canvas 之外的
+     第二个"每帧必变源"。它不动，backdrop 才算真的静止。 */
   const c = document.getElementById('corner');
   if (c) c.style.animationPlayState = on ? 'paused' : '';
 }
@@ -1003,14 +1018,9 @@ function loop(now){
   morphTick(Math.min(0.25, dtr));               // 开合按**真实时间**走（掉帧时不要变慢动作）
   wallTick(Math.min(0.25, dtr));                // [v2.9] 照片墙独立计价
 
-  /* 静帧帧：什么都不重画（#sky 不清、GL 不出帧、高清层不画），backdrop 保持上一帧不变，
-     玻璃那几条链就能命中缓存。被跳过的时间攒进 calmAcc，下一下真帧一次性补上，
-     免得场景变成 1/8 慢动作。 */
-  if (uiCalm && now < calmNext){
-    calmAcc += dtr;
-  } else {
-    calmNext = now + CALM_MS;
-    if (calmAcc){ dt = Math.min(0.05, dt + calmAcc); calmAcc = 0; }
+  /* 静帧：什么都不重画（#sky 不清、GL 不出帧、高清层不画），backdrop 保持打开瞬间那一帧，
+     玻璃那几条链才有缓存可用。growTick/morphTick/wallTick 照常推进，只是这阵子没画出来。 */
+  if (!uiCalm || now < calmHold){
     ctx.setTransform(1,0,0,1,0,0);
     ctx.clearRect(0,0,cv.width,cv.height);        // #sky 透明，底下就是 #gl
     ctx.setTransform(DPR,0,0,DPR,0,0);
@@ -1498,6 +1508,9 @@ function toLocal(x, y){
 }
 function iDown(id, x, y, touch){
   [x, y] = toLocal(x, y);
+  /* 弹窗静帧期间真有人在拖背景：给 1.2 秒的放行窗口（跟着 iMove 续）。
+     否则"手指拖了画面不动"会被当成又卡又坏。拖完这一小段恢复静帧。 */
+  if (uiCalm) calmHold = performance.now() + 1200;
   ptr.set(id, { x0:x, y0:y, x, y, disp:0, tm:performance.now(), touch });
   if (GL && GL.setDragging) GL.setDragging(ptr.size);
   if (ptr.size === 2){                            // 第二指落下：记下捏合基准距离
@@ -1507,6 +1520,7 @@ function iDown(id, x, y, touch){
 function iMove(id, x, y){
   [x, y] = toLocal(x, y);
   const p = ptr.get(id); if (!p) return;
+  if (uiCalm) calmHold = performance.now() + 1200;     // 拖动过程中一直续期
   const dx = x - p.x, dy = y - p.y;
   p.x = x; p.y = y;
   p.disp = Math.hypot(x - p.x0, y - p.y0);
@@ -2388,7 +2402,7 @@ requestAnimationFrame(loop);
     /* 菜单两行逐字进场（SplitText 的 rise）：弹窗每次打开都重演一次 */
     SplitText.reveal(photoLab); SplitText.reveal(textLab);
     if (window.glassSync) window.glassSync(panel);   // 动画开始前按当前尺寸把位移图坐实
-    if (COARSE) setUiCalm(true);                     // 手机：弹窗开着就把身后画面压到 ~12fps
+    setUiCalm(true);                               // 弹窗开着就停帧：backdrop 静止，玻璃才有缓存
     readLimits();
   }
   /* 传输中不关（除非 force）：关了以后"到底送出去没有"就看不见了，
