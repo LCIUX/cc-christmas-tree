@@ -216,20 +216,33 @@ html.touch #dock .dsep{display:block}
    display:none 的元素量不到尺寸，位移图（feImage 按 offsetWidth/Height 现生成）就会是空的，
    点开那一帧玻璃是"没折射的平板"，动画中途还会闪一下。隐藏态照样能量 → 开合全程材质正确。
    transform 只缩到 .94，形变期间位移图与盒子的失配肉眼不可见。
-   宽度史：216 → 205（2026-12-10）→ 200（同日）→ **菜单屏 88 / 表单屏 200（同日末）**。
-   88 不是拍出来的数：他说"跟上面的音乐播放按钮和重播一次的按钮一样长"，而 `#music`/`#replay`
-   都是 `width:44px`，两格并排正好 44+44 = 88，连图标中心间距（44）都和 dock 一模一样。
-   表单屏必须还是 200（88 里塞不下 textarea 和送出键），所以宽度变成**两态**：
-   `#upanel{width:88px}` + `#upanel.wide{width:200px}`，由 `showMenu()/showForm()` 挂摘。
+   宽度史：216 → 205（2026-12-10）→ 200（同日）→ 菜单屏 88 → 100 → **菜单屏 101 / 表单屏 200**。
+   101 是抄 `#dock` 抄出来的，不是拍的。他连着四句：
+   "跟上面的音乐播放按钮和重播一次的按钮一样长"、"最左侧和最右侧太窄了，你看看上面的按钮就不会"、
+   "距离跟左上角的那个音乐按钮图标按钮那一块对齐"、"照片图标和聊天图标也是跟上面一样保持一致的大小"。
+   实测 `#dock` = 146×44、`padding:0 6px`、两枚 1px `.dsep` → 三格落在 l=**6 / 51 / 96**。
+   于是胶囊 = 6 + 44 + 1 + 44 + 6 = **101**，两格同样落在 l=6 / 51（那 1px 只是 dock 的分隔节奏位，
+   这里不画线）；图标盒子跟着从 46 收到 **36**，与 `#upl`/重播/音符的 `.icon` 同一个数。
+   那 6px 的内缩加在 `#umenu{padding:0 6px}` 而不是 `#upanel` 上，因为面板的 padding 归 0 是
+   上一轮为了表单屏对齐才做的，动它会把表单屏一起改掉。
+   表单屏必须还是 200（101 里塞不下 textarea 和送出键），所以宽度是**两态**：
+   `#upanel{width:101px}` + `#upanel.wide{width:200px}`，由 `showMenu()/showForm()` 挂摘。
    实测（390×844 / DPR3，outputs/verify_menu.py）：
-     菜单屏 88×44 —— 两颗按钮各 44×44（左 l=0、右 l=44），图标盒子仍是 46px；
+     菜单屏 101×44 —— 两颗按钮各 44×44（左 l=6、右 l=51），图标盒子 36px；
      表单屏 200×291，多的 5px 全在提示行（14px/1.5 替掉 13px/1.4），是字体搬过去的副作用；
      `.ubox` 174×132、送出键右距 10px，两屏都零横向溢出（scrollWidth == clientWidth）。
    面板自己的 padding 归 0（胶囊要顶到两端），内缩**逐位等价**挪进 `#uform{padding:9px 11px 11px}`
    （= 旧 7+2 / 7+4）→ 表单屏一像素没动。 */
+/* 定位仍是 **right:0**（挂在飞机珠正下方）。中间试过一次 `left:0` 让胶囊贴到 dock 的左边缘，
+   他否了："我说的是格式对齐，不是完全要在他的下面，弄回原来的飞机按钮图标的下面"——
+   要**对齐的是格式**（44 的格宽、6px 两端留白、1px 节奏位、36 的图标盒），不是位置。
+   滚动条也按他要求去掉：**保留 overflow-y:auto**（表单屏在小屏 + 软键盘顶起来时还得能滚），
+   只把条本身藏掉（`scrollbar-width:none` 走 Firefox 标准、`::-webkit-scrollbar{display:none}`
+   走 Chrome/Safari/安卓 WebView）。真滚不动了再回来改成 `overflow:hidden` + 内部滚动，别先砍功能。 */
 #upanel{
   position:absolute;top:calc(100% + 10px);right:0;z-index:8;
-  width:88px;max-height:calc(100dvh - 92px);overflow-y:auto;
+  width:101px;max-height:calc(100dvh - 92px);overflow-y:auto;
+  scrollbar-width:none;-ms-overflow-style:none;
   border-radius:22px;padding:0;color:var(--ink);
   transform-origin:top right;-webkit-overflow-scrolling:touch;touch-action:auto;
   opacity:0;visibility:hidden;transform:translateY(-8px) scale(.94);
@@ -243,17 +256,22 @@ html.touch #dock .dsep{display:block}
    **不写 width 过渡**：宽度过渡 = 一路 resize = 一路重建位移图（实测每帧重写比只挂链贵 2.7 倍），
    而 88→200 这一跳本来就是"换屏"，硬切比拉长更像换屏，也不会把玻璃拽变形。 */
 #upanel.wide{width:200px}
+/* 写不出"没有滚动条但仍能滚"的标准写法，只能两家都喂：面板这一条 + textarea 的 scrollbar-width。
+   （框里 300 字上限本来就靠光标定位，看不见条不影响打字。） */
+#upanel::-webkit-scrollbar{display:none;width:0;height:0}
 /* 弹窗里的文字靠 .tshadow（§12.3 那套可读性手段）而不是加深玻璃底色：
    底色一改就和左边三个按钮不同源了。真嫌亮就再加一层 scrim，别动 .glass。 */
-/* [2026-12-11] 菜单这一屏只剩图标，并且做成**和 #dock 同一形态的胶囊**。用户两句连着点：
+/* [2026-12-11] 菜单这一屏只剩图标，并且做成**和 #dock 同一格式的胶囊**。用户连着点：
    "就跟上面的按钮一样保持一样的高度，一样的布局好吧，一样的两边圆弧"、
-   "不要这么长了，跟上面的音乐播放按钮和重播一次的按钮一样长就好啦"。
-   于是：面板 88×44、两端整圆（radius = 44/2 = 22）、两颗按钮各 **44×44** 并排——
-   `#music`/`#replay` 都是 `width:44px`，所以格宽与图标中心间距（44）都跟 dock 严格对齐。
-   图标盒子**保持 46px 不改小**：zhaopian/wenben 的墨迹只占画布中部 51%×42%，
-   46 摆在 44 的格子里上下左右各溢出 1px 全是空白，`.urow{overflow:hidden}` 一裁就看不见——
-   "和上面同尺寸"与"图标别变小"两个要求于是同时成立。 */
-#umenu{display:flex;gap:0}
+   "不要这么长了，跟上面的音乐播放按钮和重播一次的按钮一样长就好啦"、
+   "最左侧和最右侧太窄了，你看看上面的按钮就不会"、"照片图标和聊天图标也是跟上面一样保持一致的大小"。
+   于是：面板 **101×44**、两端整圆（radius = 44/2 = 22）、两颗按钮各 **44×44**，
+   `#umenu{padding:0 6px;gap:1px}` —— 6 与 1 都是抄 `#dock` 的（实测它 `padding:0 6px` + 两枚
+   1px `.dsep`，三格落在 l=6 / 51 / 96）。**对齐的是这套格子节奏，不是屏幕位置**：
+   面板仍 `right:0` 挂在飞机珠下面（他把 `left:0` 那版打回来了，理由见上面那条注释）。
+   图标盒子跟着收到 **36px**（与 `#upl`/重播同尺寸，见下一条注释）→ 44 的格子四周各余 4px，
+   不再需要靠"溢出 1px 空白"救尺寸；`.urow{overflow:hidden}` 留着只是给 :active 高亮做圆角兜底。 */
+#umenu{display:flex;gap:1px;padding:0 6px}
 .urow{
   flex:1;height:44px;overflow:hidden;
   display:flex;align-items:center;justify-content:center;border-radius:22px;
@@ -267,11 +285,13 @@ html.touch #dock .dsep{display:block}
    本来也没有 hover 底色，只改图标明暗，所以这里删掉才真的"和上面一样"。
    :active 留着：手机上按下去总得有个反馈，而它只在按住的那几十毫秒出现，桌面悬浮看不到。 */
 .urow:active{background:rgba(255,255,255,.10)}
-/* zhaopian / wenben 实测墨迹占画布 51%×42% / 50%×42%，所以盒子只是"上限"：
-   46px 的盒子看到约 23px 宽。旁边圆形上传键是 36px 盒子≈19px，图标刻意比它大一档
-   （用户 2026-12-10 连说两次"再大一点"，从 30→38→46）。
-   这次图标尺寸不动：它是方的，改它就等于改用户点名要保留的那个 x 轴长度。 */
-.urow .icon,.uhead .icon{width:46px;height:46px;flex:0 0 auto;color:#fff;pointer-events:none}
+/* 图标盒子 **36px**，与上面那排一模一样：`#upl .icon`、重播、音符都是"44px 一格 + 36px 盒子"。
+   这里曾经是 46——用户 2026-12-10 连说两次"再大一点"（30→38→46），但那一版整行还带着文案，
+   图标要比旁边的文字有分量；现在这一屏是 dock 的兄弟，他 2026-12-11 说
+   "照片图标和聊天图标也是跟上面一样保持一致的大小"，所以回到 36。
+   zhaopian / wenben 的墨迹占画布 51%×42% / 50%×42% → 36 的盒子看到约 18px，
+   与 feiji（200 画布墨迹 53%×46%，36 盒子≈19px）同一档，肉眼齐平。 */
+.urow .icon,.uhead .icon{width:36px;height:36px;flex:0 0 auto;color:#fff;pointer-events:none}
 /* 进场：两个图标淡入 + 上浮，左右各错 80ms。初始态只写在 no-preference 里，
    所以 prefers-reduced-motion 下这条压根不生效、图标直接就位（§12.4）。
    文案没了，原来挂在那两行字上的"逐字升起"挪到表单标题（见 SplitText / showForm）。 */
@@ -342,9 +362,11 @@ html.touch #dock .dsep{display:block}
 #u-body{
   display:block;width:100%;min-height:106px;border:0;outline:none;background:transparent;
   color:#fff;font:inherit;font-size:14px;line-height:1.55;resize:none;overscroll-behavior:contain;
-  user-select:text;-webkit-user-select:text;touch-action:auto;padding:0;margin:0
+  user-select:text;-webkit-user-select:text;touch-action:auto;padding:0;margin:0;
+  scrollbar-width:none;-ms-overflow-style:none
 }
 #u-body::placeholder{color:rgba(244,241,232,.34)}
+#u-body::-webkit-scrollbar{display:none;width:0;height:0}
 /* 提示住在**用户要打字的那个位置**——玻璃框里的第一行，光标落点正上方，读起来像 placeholder。
    它是文档流里的一行（不是 absolute）：空着时 display:none 一点都不占地方，
    有字时自然把正文往下顶一行——这样"提示浮在框里"时那种"下面凭空多一块空白"就不会出现。 */
