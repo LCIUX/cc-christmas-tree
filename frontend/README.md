@@ -83,23 +83,29 @@
 | # | 改动 | 位置 | 作用 |
 | --- | --- | --- | --- |
 | 1 | 同尺寸不再重建位移图 + ResizeObserver 合帧 | `glassButtons()` 的 `sync()` | 位移图是 `mapFor()` 现拼的、带 `Math.random()` id，每次写 `href` = 重新解码一张 SVG 并 purge 掉旧滤镜的整批缓存 |
-| 2 | 弹窗打开时画面压到 ~12fps，并暂停 `#corner` 流光 | `setUiCalm()` / `loop()` | 让 backdrop 大部分帧不变，玻璃才有缓存可命中；`cornerSheen` 动的是 `background-position`（非可合成属性）且正好压在面板身后 |
-| 3 | 手机档内层玻璃不再各挂一份 `backdrop-filter` | `DEEP = !COARSE` + `.glass.gflat` | 一个 `backdrop-filter` 就是一个 backdrop root，嵌套时子层用不上父层算好的快照（见 MDN backdrop root 定义），层数直接乘代价 |
+| 2 | 弹窗打开时**完全停帧**，并暂停 `#corner` 流光 | `setUiCalm()` / `loop()` / `iDown`·`iMove` | backdrop 只要有一帧不动，整条链就重算一次；冻住才是 ×0.49。拖背景时给 1.2 秒放行窗口（否则"拖了不动"像卡死），松手自动重新停帧。**所有设备一视同仁**，不按 pointer 分档 |
+| 3 | 触屏档内层玻璃不再各挂一份 `backdrop-filter` | `DEEP = !COARSE` + `.glass.gflat` + `@media (pointer:coarse)` | 一个 `backdrop-filter` 就是一个 backdrop root，嵌套时子层用不上父层算好的快照（见 MDN backdrop root 定义），层数直接乘代价。**CSS 那条媒体查询是必须的**：iPhone 走不到 `glassButtons()`（JS 对 webkit 直接 return），只能靠 CSS 摘 |
 | 4 | 选图预览降到长边 ≤1200 | `fileEl` 的 change | 手机原图解码位图约 40MB，而这张预览嵌在玻璃里每帧重采样；**上传仍然发原文件**，只换显示源，`createImageBitmap` 不支持就退回原图 |
 
-只有 `pointer:coarse` 才触发 2、3，桌面材质一帧没少。要回滚：2 删 `setUiCalm` 两行调用、
-3 把 `DEEP` 写死 `true`、4 把那段 `createImageBitmap` 删掉即可。
+2 对所有设备生效（用户要求"不论什么系统都不能卡"，弱笔记本一起受益）；3 只影响触屏，
+桌面的三层材质一帧没少。要回滚：2 删 `open()` 里那行 `setUiCalm(true)`、
+3 删掉 CSS 那条 `@media (pointer:coarse)` 并把 `DEEP` 写死 `true`、4 删掉那段 `createImageBitmap`。
 
-沙箱能证明的到这儿为止：**1 已实测**（同尺寸 6 次调用重写 0 次、真改高度重写 1 次），
-2、3 的**收益**量不出来——headless 用 swiftshader 软件光栅，场景自己就只剩 ~8fps，
-12fps 的天花板根本没碰到；而且 `rAF` 帧间隔只反映主线程，backdrop-filter 的账记在光栅线程上
-（我第一版整页实验九组数全是 16.7ms 满帧，就是这么废的）。所以 2、3 是按机制下的药，
-**真机验证得在他的手机上做**：Android `chrome://inspect` / iPhone Safari Web Inspector，
-弹窗打开后 Console 里跑
+沙箱能证明的两件事：**接线确实生效**（`outputs/verify_calm.py`，Chrome 手机 / Chrome 桌面 /
+Firefox UA 三种环境各跑一遍）——弹窗开着时 GL 出帧 = **0**、主循环 rAF 反而从 ~10fps 回到 60fps
+（说明之前卡的就是"画"这件事本身）；拖背景 1.2 秒内放行 8 帧、松手后自动重新停帧；
+关弹窗立刻恢复、`#corner` 回到 `running`；Firefox UA（模拟 webkit 那条 early-return 路径）下
+`.ubox/.usend` 的 computed `backdrop-filter` 也是 `none`。零 pageerror。
+以及 **1 的削减**（同尺寸 6 次调用重写 0 次、真改高度重写 1 次，HEAD 是 6+1）。
+
+但**绝对收益**这个沙箱量不出来：headless 用 swiftshader 软件光栅，场景自己就只剩 ~8fps；
+而且 `rAF` 帧间隔只反映主线程，backdrop-filter 的账记在光栅线程上
+（我第一版整页实验九组数全是 16.7ms 满帧，就是这么废的）。真机定案仍然值得做一次：
+Android `chrome://inspect` / iPhone Safari Web Inspector，弹窗打开后 Console 里跑
 `document.querySelectorAll('.glass[data-gf]').forEach(e=>e.style.backdropFilter='none')`
 ——立刻顺滑就是玻璃定罪；再单跑
 `document.querySelectorAll('.ubox,.usend').forEach(e=>e.style.backdropFilter='none')`
-判断"嵌套层数"占多少；跑 `corner.style.animationPlayState='paused'` 验证第二个必变源。
+看"嵌套层数"占多少；跑 `corner.style.animationPlayState='paused'` 验证第二个必变源。
 
 一个仍未证实的推断，记在这里免得被当成事实：`feDisplacementMap` / `feImage` 在 Chrome 的
 GPU 光栅里是否属于"不支持 → 该 tile 退回 CPU"，**没有权威清单可引**（Skia 头文件里没有这类标注）。
