@@ -42,6 +42,27 @@
     assets/icons/*.svg         上传/照片/文本三枚图标的原件（页面里是内联副本）
     robots.txt                 Disallow: / —— 这页不欢迎爬虫
 
+## 只有一条渲染路径：WebGL2
+
+**2026-12-10 起删掉了 2D 兜底。** 以前 `index.html` 里自带一套"拿不到 WebGL2 就页面自绘"的零件：
+2D 螺旋树 + 伪轨道（相位/压扁/缩放）、2D 照片投影、粒子池拼字、chain 开场（散星→雪橇→树→拼字）、
+点树火花，约六百多行。现在树、金色底座盘、绸带、星云照片、散字**只在 `assets/tree-gl.js` 里画**。
+
+于是失败的处理从"降级"改成**重试**：`tryGL()` 失败后按 300 / 900 / 2200 / 5000 / 11000 ms 退避重来，
+`webglcontextlost`（切后台被系统收回上下文是最常见的一种）也算一次新事故、重新给满预算；
+回到前台还会再试一轮。耗尽之后屏幕中间留一句话，而不是给你一棵假树。
+
+- 唯一的例外是 `#sky` 那张 2D 画布：它还在，只干一件事——把**放大那张照片**按 2×DPR 原图贴上去
+  （GL 的离屏缓冲只有画布的 20%~35%，直接放大会糊）。
+- 画质档 `high / medium` 只按设备定一次（触屏 = medium）。**帧率自适应阶梯已删除**，
+  掉帧时不再偷偷降分辨率、更不会因此关掉 GL。
+- 调试参数：`?mode=direct` 跳过生长、`?morph=0~1` 把相位钉死（截图取证）、`?split=1|0` 强制分栏、
+  `?gldebug=1` 打日志、`?noptr=1` 只用输入兜底。已作废：`?gl2d=` `?glhold=` `?stage=` `?grade=` `?only=`。
+- 判断当前是哪条路径，控制台看 `__dbg`：`gl` / `tries` / `gaveUp` / `quality`。
+  注意 `__dbg` 里 **2D 粒子池那几个字段（`alive`/`bad`/`avgDist`/`targets`）已随池一起删除**，
+  老 CHECKLIST 里"抄 `__dbg` 看 `bad` 是否为 0"那条取证口径作废。
+- 要找回旧实现：`git show 7069cf9:frontend/index.html`。
+
 ## 缓存号这条线别断
 
 `index.html` 里 `<script src="content.js?v=…">` 与 `content.js` 里的 `assetVersion`
