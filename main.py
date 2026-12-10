@@ -37,6 +37,7 @@ import mimetypes
 import os
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -78,22 +79,76 @@ def read_env_file(path: Path) -> dict:
     return out
 
 
+def pgserver_hint() -> None:
+    """pgserver 装不上时的实话：它只发 CPython 3.9-3.12 的 64 位 wheel，没有 sdist。
+    所以 3.13+ 或 32 位 Python 上 pip 会报 "from versions: none"——不是网络问题。"""
+    bits = struct.calcsize("P") * 8
+    log(f"[db] pgserver is unavailable for this interpreter: "
+        f"Python {sys.version.split()[0]} ({bits}-bit) at {sys.executable}")
+    log("     pgserver ships wheels only for CPython 3.9-3.12, 64-bit, and no sdist,")
+    log("     so on 3.13+ / 32-bit Python pip legitimately finds nothing to install.")
+    log("")
+    log("     两条路，任选一条：")
+    log("     A) 给这个项目单独用 3.12（推荐，改动最小）：")
+    log('         winget install -id Python.Python.3.12')
+    log('         py -3.12 -m venv .venv')
+    log('         .venv\\Scripts\\python.exe -m pip install -r backend\\requirements.txt pgserver')
+    log("         然后 PyCharm 把解释器换成 .venv\\Scripts\\python.exe，再 Run main.py")
+    log("     B) 装一个真的 PostgreSQL，main.py 就不碰内嵌库了：")
+    log('         winget install -id PostgreSQL.PostgreSQL')
+    log('         然后在 backend\\.env 里写一行：')
+    log('         DATABASE_URL=postgresql://postgres:安装时设的密码@127.0.0.1:5432/giftwall')
+    log("         （库不存在时 main.py 会自己建，不用手动跑 psql）")
+    log("")
+
+
+def ensure_database(dsn: str) -> None:
+    """用别人的库时先探一次：库不存在就建一个（只建，绝不动已有的东西）。
+    这样 B 路线真的只需要一行 DATABASE_URL，不必再教人用 psql。"""
+    try:
+        import psycopg
+        from psycopg import sql
+    except ImportError:
+        return
+    try:
+        with psycopg.connect(dsn, connect_timeout=5, autocommit=True):
+            log("[db] existing database reachable")
+            return
+    except psycopg.OperationalError as e:
+        if "does not exist" not in str(e):
+            log(f"[db] cannot reach the database ({str(e)[:140]}) - letting the backend report it")
+            return
+    except Exception as e:
+        log(f"[db] cannot reach the database ({str(e)[:140]}) - letting the backend report it")
+        return
+
+    target = "giftwall"
+    try:
+        params = psycopg.conninfo.conninfo_to_dict(dsn)
+        target = params.get("dbname") or target
+        # 连到维护库 postgres 上，只建那一个库
+        mk = getattr(psycopg.conninfo, "make_conninfo", None)
+        params["dbname"] = "postgres"
+        maint = mk(**params) if mk else " ".join(f"{k}={v}" for k, v in params.items() if v)
+        with psycopg.connect(maint, connect_timeout=8, autocommit=True) as conn:
+            conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(target)))
+        log(f"[db] created database {target!r}")
+    except Exception as e:
+        log(f"[db] could not create the database automatically: {str(e)[:160]}")
+        log(f'     手动建一次即可： psql -U postgres -c "CREATE DATABASE {target}"')
+
+
 def start_pg(args, cur: dict):
     """返回 (dsn, pgserver 对象或 None)。pgserver 起不来时给一条人能执行的退路。"""
     if cur.get("DATABASE_URL"):
         log("[db] using DATABASE_URL from backend/.env (your own PostgreSQL)")
+        ensure_database(cur["DATABASE_URL"])
         return cur["DATABASE_URL"], None
 
     try:
         import pgserver
     except ImportError:
-        log(f"[db] pgserver is not installed in this interpreter: {sys.executable}")
-        log("     two ways forward, pick one:")
-        log(f'       "{sys.executable}" -m pip install pgserver')
-        log("       （或者在 PyCharm 底部的 Terminal 里直接敲 pip install pgserver，")
-        log("        那个终端用的就是当前项目解释器）")
-        log("     或者你已经有 PostgreSQL：把 DATABASE_URL=... 写进 backend/.env，")
-        log("     main.py 看到它就不再起内嵌库")
+        pgserver_hint()
         sys.exit(2)
 
     pgdir = Path(args.db_dir).resolve()
