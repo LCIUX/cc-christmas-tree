@@ -9,6 +9,9 @@ backend/**/__pycache__/
 .venv/
 venv/
 
+# 本地开发（dev/up.py）起的内嵌 PostgreSQL 数据目录
+.devdb/
+
 # 编辑器/系统
 .vscode/
 .idea/
