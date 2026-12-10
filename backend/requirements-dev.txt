@@ -1,7 +1,16 @@
-pytest==8.*
-httpx==0.27.*        # fastapi.testclient 依赖它
-pgserver==0.0.*      # 沙箱/本地一条命令起一个真 PostgreSQL 16，测试不假库
-                     # 注意它只发 CPython 3.9-3.12 的 64 位 wheel 且没有 sdist：
-                     # 3.13 上 pip 会报 "from versions: none"，那不是网络问题。
-                     # 装不了就用自己起的库：TEST_DATABASE_URL=postgresql://… pytest backend/tests
-pillow-heif==0.20.*  # 让测试能造 HEIC（服务器上装了才支持收 HEIC）
+# 跑测试才需要的东西（生产环境不用装）
+# 装法：pip install -r requirements-dev.txt
+# 版本一律写区间：写死小版本会把人机器上更新的包降下来，代价由别的程序付。
+# 下面这些数都是沙箱里真跑过的：pytest 9.2.0 / httpx 0.29.0 / pgserver 0.1.4
+# （requirements.txt 那端的组合见它自己的注释。）
+
+pytest>=8,<10
+httpx>=0.27,<1        # fastapi.testclient 依赖它
+pgserver>=0.1,<0.2    # 一条命令起一个真 PostgreSQL 16，测试不假库、不 mock SQL
+                      # 注意它只发 CPython 3.9-3.12 的 64 位 wheel 且没有 sdist：
+                      # 3.13+ 上 pip 会报 "from versions: none"，那不是网络问题。
+                      # 装不了就用自己起的库：TEST_DATABASE_URL=postgresql://… pytest backend/tests
+                      # （以前这里写的是 0.0.*，而实际发布的是 0.1.x——照着装会拿到老掉牙的那个）
+
+# 可选：装了才能造 HEIC 样本、服务器才能收 .heic；没装相关用例自己跳过，不算红
+# pillow-heif>=0.18,<1

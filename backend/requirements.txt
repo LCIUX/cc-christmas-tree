@@ -1,17 +1,30 @@
 # 后端运行时依赖（Python 3.10+，全异步）
 # 装法：pip install -r requirements.txt
-fastapi==0.115.*
-uvicorn[standard]==0.32.*        # 单 worker 起；多 worker 用 gunicorn -k uvicorn.workers.UvicornWorker
+#
+# 为什么写**区间**而不是 `==x.y.*`：这个项目经常装在"还在干别的活"的解释器里
+# （本机全局 Python、PyCharm 那套环境）。写死小版本会让 pip 把人机器上**更新的**
+# 包降下来——实测就把 Pillow 12.0.0 拖到 11.3.0、fastapi 0.127 拖到 0.115，
+# 而旁边 pdfplumber 明确要求 Pillow>=12.2。降级的代价由别的程序付，它们不会告诉你。
+# 下面每个区间的两端都在真 PostgreSQL 上把 71 条测试跑绿过：
+#   下限：fastapi 0.115.14 / uvicorn 0.32.1 / SQLAlchemy 2.0.59 / asyncpg 0.30.0 /
+#         alembic 1.14.1 / Pillow 11.3.0
+#   上限：fastapi 0.127.1 + starlette 0.46.2 / uvicorn 0.34.3 / SQLAlchemy 2.0.41 /
+#         asyncpg 0.32.0 / alembic 1.20.1 / Pillow 12.3.0
+# 要精确复现生产环境就用 `pip freeze` 生成的锁文件，别把"可复现"写成"会降级别人"。
+
+fastapi>=0.115,<0.128
+uvicorn[standard]>=0.32,<0.35    # 单 worker 起；多 worker 用 gunicorn -k uvicorn.workers.UvicornWorker
 
 # 数据访问（2026-12-10 从 psycopg3 手写 SQL 换成 SQLAlchemy 2.0 + asyncpg）
-sqlalchemy[asyncio]==2.0.*       # AsyncEngine / AsyncSession / ORM 声明式映射
-asyncpg==0.30.*                  # PG 异步驱动；DSN 形如 postgresql+asyncpg://…
-alembic==1.14.*                  # 迁移。注意 asyncpg 一条语句一次 prepare，
-                                 # 迁移里每个 op.execute() 只能放一条命令
+sqlalchemy[asyncio]>=2.0.41,<2.1  # AsyncEngine / AsyncSession / ORM 声明式映射
+                                  # 注意 create_async_engine 只在 sqlalchemy.ext.asyncio 里
+asyncpg>=0.30,<0.33              # PG 异步驱动；DSN 形如 postgresql+asyncpg://…（普通串代码会补）
+alembic>=1.14,<1.21              # 迁移。asyncpg 一条语句一次 prepare，
+                                 # 所以迁移里每个 op.execute() 只能放一条命令
 
-pillow==11.*                     # 图片重编码 + 缩略图（CPU 密集，调用侧放 to_thread）
-aiofiles==24.*                   # 落盘不阻塞事件循环
-python-multipart==0.0.*          # FastAPI 收 multipart 表单必需
+pillow>=11.3,<13                 # 图片重编码 + 缩略图（CPU 密集，调用侧放 to_thread）
+aiofiles>=24,<26                 # 落盘不阻塞事件循环
+python-multipart>=0.0.20,<0.1    # FastAPI 收 multipart 表单必需
 
 # iPhone 直传 HEIC 才需要（可选，装了才认 .heic；不装则 HEIC 返回 415）
 # pillow-heif==0.20.*
