@@ -166,10 +166,11 @@ Starlette 对"路径打错"默认回 `{"detail": "Not Found"}`，跟文档承诺
 3. **`inet` 读出来是 `ipaddress.*` 对象**，不是字符串。别在 crud 之外的地方假设它是 str，
    所以转换只放在 `Submission.from_row` 一处。
 
-**判约束冲突看 SQLSTATE，不看异常类名。** `23505` 是唯一键撞了（→ 409 duplicate_image），
-`23514` / `23503` 是 check / 外键——那是我们自己的 bug，不该伪装成"数据库暂时不可用"的 503，
-所以 `api/handlers.py` 把后两者归 500。异常类名会随驱动变（psycopg 时代叫 `UniqueViolation`），
-SQLSTATE 是 PG 说的事实。
+**判约束冲突看 SQLSTATE，不看异常类名。** `23505` 是唯一键撞了（→ 409 duplicate_image）；
+`23514` / `23502` / `23503` 是 check / NOT NULL / 外键——那是我们自己的 bug，
+不该伪装成"数据库暂时不可用"的 503，所以 `api/handlers.py` 把这三位一起归 500
+（编号抄错一位的后果是把 NOT NULL 报成"稍后再试"，注释里也钉着这句）。
+异常类名会随驱动变（psycopg 时代叫 `UniqueViolation`），SQLSTATE 是 PG 说的事实。
 
 **check 约束的名字不加表名前缀**（`models/base.py` 的命名约定里 `"ck": "%(constraint_name)s"`）。
 看起来只是审美问题，实际上是：`test_layers` 拿 `pg_get_constraintdef` 按字面量查那三条约束，
@@ -180,6 +181,12 @@ Alembic 又共享同一张命名表，前缀一加上名字就变成 `ck_submiss
 Python 的 `fileConfig` 默认 `disable_existing_loggers=True`，而 `AUTO_MIGRATE=1` 时这段是在
 **应用进程里**跑的：启动跑完一次迁移，`uvicorn.access` 和 `giftwall.api` 就被整片禁用。
 现象特别误导——dev 代理自己打的 `[api ]` 那几行还在，接口却再也不记任何访问日志。
+
+**`requirements.txt` 写区间，不写 `==x.y.*`。** 这条是用户在自己机器的全局 Python 里装依赖
+时暴露的：那一版把 Pillow 12.0.0 卸了换成 11.3.0、fastapi 0.127 换成 0.115。
+一个还在干别的事的解释器里，钉死小版本等于把别人的依赖往下拽（旁边 pdfplumber 就明确要
+`Pillow>=12.2`），而降级的报错不会指名到我们头上。区间两端都在真库上把全套测试跑绿过，
+版本号记在文件注释里；真要精确复现就上 `pip freeze` 的锁文件。
 
 ## 5. 上线（nginx 发静态 + 反代 /api）
 
