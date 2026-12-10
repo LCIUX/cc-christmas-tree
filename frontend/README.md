@@ -65,68 +65,52 @@
   老 CHECKLIST 里"抄 `__dbg` 看 `bad` 是否为 0"那条取证口径作废。
 - 要找回旧实现：`git show 7069cf9:frontend/index.html`。
 
-## 手机端点开上传弹窗会卡：玻璃改成"快照式"
+## 手机端点开上传弹窗会卡：诊断记录与最终取舍
 
-先说结论：**卡的不是那棵树**。手机档 GL 的渲染缓冲被压到 `dpr ≤ 1.2`、长边 ≤ 960（`tree-gl.js:1750`），
-390×844 的屏上只有约 443×960，比屏幕原生像素少五倍多，跑分好的手机画它毫不费力。
-贵的是盖在它上面的**液态玻璃**：`backdrop-filter` 的语义是"把身后已经画好的画面当纹理再采样一遍"，
-而身后那张 canvas 每帧都在动——Skia 缓存一条滤镜结果的键里带着源内容版本号，版本一变整条
-3×`feDisplacementMap` 链就得从头重算，**一次缓存都命中不了**。手机 GPU 全是 tile-based，
-"采样已渲染内容"意味着把 tile memory resolve 回主存再读回来，每层一次、每帧一次。
-所以这吃的是**内存带宽**，不是 ALU——CPU 跑分高买不到带宽。桌面独显带宽是手机的十几倍又不是 TBDR，
-同一段 CSS 在电脑上几乎免费，这就是"电脑不卡手机卡"。
+**最终决定（2026-12-11）：玻璃保持原样——实时 `backdrop-filter`，五块都挂 `url(#gf-*)`，
+包括弹窗里的嵌套层。** 中途试过两轮优化，都因为"丝滑"不如"省资源"重要而被撤销：
 
-沙箱受控实测（同一套三层嵌套链，6 秒烧掉的 CPU 核秒，两轮取小）：
-背景静止 ×0.49 · 背景每帧变 ×1.43 · 每帧还重写位移图 **×3.91**；iOS 那套 `blur(12px)` 磨砂兜底
-实测 ×1.45，**不比 SVG 链便宜**，别指望换个内核就没事。
+- 第一轮：弹窗打开时冻结场景（连 `#corner` 流光一起停）+ 触屏档摘掉内层 `backdrop-filter`。
+  被否，理由："弹窗期间背景不能停"。
+- 第二轮：玻璃改成采样自己的**快照**（每块外壳内插 `<canvas class="gbg">`，
+  `loop()` 在 GL 出帧之后抓 `#gl`/`#sky`，滤镜从 `backdrop-filter` 搬到元素级 `filter`），
+  后来又给快照加了双 canvas 交叉淡入去台阶。性能上成立，但用户原话：
+  "虽然说好一点点但是不丝滑"，于是整条撤掉。
+  **要找回快照版**：`git show 9efbcb6:frontend/index.html`（含 SNAP_MS / SNAP_LIVE / XFADE 三个旋钮）。
 
-**中间试过一个被否掉的方案**：弹窗打开时把整个场景冻结（连 `#corner` 流光一起停），
-backdrop 一旦不动，滤镜结果就能复用。实测有效（GL 出帧 0、rAF 从 ~10fps 满回 60fps），
-但用户 2026-12-10 明确说"弹窗期间背景不能停"，所以 `setUiCalm` / `calmHold` / CSS 那条
-`@media (pointer:coarse)` 已全部删除，改成下面的快照方案——场景照常满帧跑。
+留下的是两处**画面一个像素都不变**的省工优化：
 
-现在这样（`glassButtons()` 一次重写，**所有内核同一条路径**）：
-
-| # | 做法 | 关键点 |
+| 优化 | 位置 | 为什么不影响观感 |
 | --- | --- | --- |
-| 1 | 玻璃不再采样实时背景，改采样**自己的快照** | 每个外壳内部插两块 `<canvas class="gbg">`，`loop()` 在 GL 出帧之后调 `glassSnapTick(now)`，把 `#gl` + `#sky` 对应区域抓进背后那块，然后用 `XFADE`(0.15s) 的透明度过渡交换；那条 feImage + 3×`feDisplacementMap` 链从 `backdrop-filter` 搬到**元素级** `filter` 上。像素一样、观感一样，但重算次数从每帧 60 次降到 `SNAP_MS`(130ms) ≈ 7.7 次/秒 |
-| 1b | 为什么是"两块 canvas 交换"而不是一块 | 低频抓会带来**台阶感**（用户 2026-12-10：整体不卡了，但"弹窗里面的画面不够丝滑"）。把"采样"和"显示"分开：仍然低频抓，但两次快照之间用一次淡入淡出接上——合成器混合的是两张**已经算完滤镜**的层，所以观感连续。代价实测 +27%~41%（相对单层静止），仍远低于每帧重算。想回到"直接跳变"：把 `XFADE` 设成 0 |
-| 1c | 抓图区域用布局坐标，不用 `getBoundingClientRect` | 弹窗开合自带 `transform:translateY(-8px) scale(.94)`，rect 会把它算进去 → 动画期间抓到的区域是错的，映象先偏一下再回正（也是"跳"的一部分）。`layoutBox()` 走 `offsetLeft/offsetTop` 链，与两张 fixed canvas 同一套坐标，顺带把 `html.rotl` 的特判消掉了 |
-| 2 | 全页 `backdrop-filter` 归零 | JS 对五个 `.glass[data-gf]` 一律写 `backdropFilter='none'`（含 CSS 里的磨砂兜底那条）→ **一个 backdrop root 都不剩**，没有回读、没有 tile resolve |
-| 3 | 内层不再各做一块玻璃 | `.ubox` / `.usend` 走 `.glass.gflat` 实底（高光/亮边/内发光照旧）。旧版里"触屏才降级 + CSS 媒体查询补 iOS"那套分支全部删掉，因为 iOS 现在也跑 `glassButtons()` 了 |
-| 4 | 位移图同尺寸不重建 + ResizeObserver 合帧 | `sync()` 按"宽×高×圆角"存键早退；RO 攒进一个 rAF。位移图是 `mapFor()` 现拼的、内含 `Math.random()`，每次写 `href` = 新建一条滤镜 + 重新解码一张 SVG（实测这项最贵，×3.91） |
-| 5 | 选图预览降到长边 ≤1200 | `createImageBitmap` + canvas 重画一张显示源；**上传仍发原文件**，本来更小就不动（以免反被放大），任何一步失败退回 `objectURL` 原图 |
+| 同尺寸不重建位移图 + ResizeObserver 合帧 | `glassButtons()` 的 `sync()` | 位移图内容只由"宽×高×圆角"决定，尺寸没变时重建出的图完全一样。而 `mapFor()` 里带 `Math.random()` 的 id 使每次写 `href` 都是一张全新 SVG——重新解码 + Skia 按旧滤镜整批 purge 缓存（实测"每帧重写位移图"×3.91 vs "只挂链不重写"×1.43 CPU 核秒） |
+| 选图预览降到长边 ≤1200 | `fileEl` 的 change | 显示尺寸本来只有 ~320px；**上传仍然发原文件**（`picked` 没动）。手机原图解码位图约 40MB，嵌在玻璃里每帧重采样。`createImageBitmap` 不可用或本来就 ≤1200 时原样不动 |
 
-三条必须记住的实现约束：
+### 为什么它贵（这部分结论仍然有效，别再重新推一遍）
 
-- **抓图只能在同一帧里、GL 画完之后做**。WebGL 画布在合成之后会被清空（未开
-  `preserveDrawingBuffer`），实测在 rAF 之外直接 `drawImage(#gl)` 拿到的是全 0。所以入口只有
-  `loop()` 里那一行 `glassSnapTick(now)`，`window.glassSnap()` / `glassSnapNow()` 只是请求重抓。
-- **源矩形要按比例换算，目标矩形必须是 (0,0,w,h)**。`#gl` 的位图只有 CSS 尺寸的 ~1.1 倍，
-  用 px 直接减会裁错；而快照画布的原点就是元素左上角——写成元素的视口坐标会把画面甩到画布外
-  （我就栽过一次，玻璃里只剩底色，只有边缘蹭进来一条）。
-- **快照只拿得到 canvas，拿不到 DOM 层**：`#corner` 的花体字、桌面那面 DOM 照片墙不会出现在玻璃里。
-  实测面板均亮度 36.8 vs 旧版 40.4（少了 #corner 的粉光），偏暗一点对文字可读性反而有利。
-  真要它们进玻璃，得把它们也画进一张离屏 canvas，别指望 `drawImage` 能截 DOM。
-- 坐标一律走 `layoutBox()`（`offsetLeft/offsetTop` 链）。**别改回 `getBoundingClientRect()`**：
-  开合动画的 `scale(.94)` 会污染它，`html.rotl`（body 被 `rotate(90deg)`）下 rect 更是和 canvas
-  位图不在同一空间。两条坑一次解决。
+卡的不是那棵树：手机档 GL 缓冲被压到 `dpr ≤ 1.2`、长边 ≤ 960（`tree-gl.js:1750`），
+390×844 的屏上只有约 443×960，比原生像素少五倍多。贵的是盖在它上面的玻璃——
+`backdrop-filter` 的语义是"把身后已经画好的画面当纹理再采样一遍"，而身后那张 canvas 每帧都在动：
+Skia 缓存一条滤镜结果的键里带着源内容版本号，版本一变整条 3×`feDisplacementMap` 链就得从头重算，
+一次缓存都命中不了。手机 GPU 全是 tile-based，"采样已渲染内容"意味着把 tile memory resolve
+回主存再读回来，**每层一次、每帧一次**。所以吃的是内存带宽，不是 ALU——CPU 跑分高买不到带宽；
+桌面独显带宽是手机十几倍又不是 TBDR，于是"电脑不卡手机卡"。
 
-验收脚本 `outputs/verify_snap.py`（Chrome 手机 / Chrome 桌面 / Firefox UA 三档 × 改前改后）：
-五种玻璃元素 computed `backdrop-filter` 全为 `none`、`.gbg` 三张尺寸正确、滤镜挂在 canvas 上、
-快照里有画面（`#upanel` 那张 over40=8213、拖动相机后变 10560，证明 500ms 重抓真的在跟随场景）、
-弹窗开着 GL 照常出帧（39 帧/2 秒）、面板仍是 200×159 无溢出、零 pageerror。
-`sync()` 的削减也单独测过：同尺寸连敲 6 次重写 **0** 次，真改高度重写 **1** 次（旧版 6+1）。
+沙箱受控实测（同一套三层嵌套链，6 秒 CPU 核秒，两轮取小）：背景静止 ×0.49 · 背景每帧变 ×1.43 ·
+每帧重写位移图 ×3.91；iOS 那套 `blur(12px)` 磨砂兜底 ×1.45，**不比 SVG 链便宜**。
 
-绝对收益在这个沙箱里仍然量不出来（headless 用 swiftshader 软件光栅，场景自己就只剩 ~8fps；
-`rAF` 帧间隔也不反映光栅线程），真机定案可做：Android `chrome://inspect` / iPhone Safari Web Inspector，
-弹窗打开后 Console 里跑
-`document.querySelectorAll('.glass[data-gf]').forEach(e=>e.style.backdropFilter='none')`
-——立刻顺滑就是玻璃定罪。
+还没证实的推断：`feDisplacementMap` / `feImage` 在 Chrome 的 GPU 光栅里是否属于"不支持 → 该 tile
+退回 CPU"，**没有权威清单可引**（Skia 头文件里没有这类标注），需要真机 trace 定案。
 
-一个仍未证实的推断，记在这里免得被当成事实：`feDisplacementMap` / `feImage` 在 Chrome 的
-GPU 光栅里是否属于"不支持 → 该 tile 退回 CPU"，**没有权威清单可引**（Skia 头文件里没有这类标注）。
-能站住的只有"每帧重算"这条，退不退 CPU 需要真机 trace 定案。
+### 如果哪天要再把卡顿压下去，只剩这两条路
+
+1. **让场景变便宜**（不是停掉）：把身后 canvas 的实际更新次数降下来，比如弹窗期间只画一半分辨率、
+   或 `#sky` 不再每帧 `clearRect` 全屏。台阶不会出现，因为画面本身仍在连续动。
+2. **缩小真折射的面积**：只给小元素（`#upl`、`#dock`）留 `backdrop-filter`，大面积的面板/输入框
+   换成预渲染的折射素材。这条会改变观感，要做先给样张。
+
+验收脚本 `outputs/verify_revert.py`：工作区与 `99aef12` 各渲染一遍，五块玻璃 computed
+`backdrop-filter` 全为 `url(#gf-*)`、`.gbg` = 0、`.gflat` = 0、面板 200×159、6 个逐字 span，
+唯一差异是采样瞬间星野相位带来的面板亮度 43.9 / 46.6。
 
 ## 缓存号这条线别断
 
