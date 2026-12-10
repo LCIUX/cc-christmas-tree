@@ -3,7 +3,7 @@
     uvicorn --app-dir . backend.main:app          # 或 cd 到仓库根跑
     python -m backend.cli serve                    # 带配置自检的本地起法
 
-启动顺序（lifespan）：建连接池 → 跑迁移 → 确认图片目录可写 → 收请求。
+启动顺序（lifespan）：建异步引擎 → 跑迁移（Alembic）→ 确认图片目录可写 → 收请求。
 关服时只回收自己创建的池；测试注入进来的库不动它，免得互相踩。
 
 /auto_migrate：默认开。生产上迁移跟着发布走，比"上线后手工跑一条命令"少一个失败点。
@@ -25,6 +25,17 @@ from backend.utils import images as image_utils
 from backend.utils import storage
 
 logger = logging.getLogger("giftwall.main")
+
+
+def _masked_dsn(dsn: str) -> str:
+    """日志里能出现 DSN，但**不能出现口令**（日志会被采集、被截图、被贴进群里）。"""
+    scheme, sep, rest = (dsn or "").partition("://")
+    if not sep:
+        return dsn
+    creds, at, tail = rest.partition("@")
+    if not at:
+        return f"{scheme}://{rest}"
+    return f"{scheme}://{creds.split(':', 1)[0]}:***@{tail}"
 
 API_PREFIX = "/api"
 
@@ -51,7 +62,21 @@ async def lifespan(app: FastAPI):
         app.state.db = Database.from_settings(s)
         await app.state.db.open()
         if s.auto_migrate:
-            applied = await app.state.db.migrate()
+            try:
+                applied = await app.state.db.migrate()
+            except Exception:
+                # 不吞异常（uvicorn 照样退出），但默认那条栈全是 SQLAlchemy/asyncio 的内部帧，
+                # 一句人话都没有。补这三行是为了让"下一步做什么"出现在屏幕上：
+                # 2026-12-10 用户机器上就是卡在这里，报 `connection was closed in the middle of
+                # operation` + WinError 64，光看 traceback 谁都会去查网络。
+                logger.exception(
+                    "启动时迁移失败。DSN=%s DB_SSL=%r。"
+                    "报错里有 connection was closed / WinError 64 时，先跑 dev\\dbcheck.bat（或 "
+                    "python dev/dbcheck.py）：它会打印服务器对 SSLRequest 的回答、明文启动包收不收、"
+                    "每种 TLS 模式各自的结果，然后照着它的判断段改 backend/.env 的 DB_SSL。"
+                    "确认不是 TLS 的事，再查认证方式（scram/trust）和 pg_hba。",
+                    _masked_dsn(s.database_url), s.db_ssl or "(没写，交给 asyncpg)")
+                raise
             logger.info("迁移：%s", ", ".join(applied) if applied else "无待执行")
     await storage.ensure(s.media_dir)
     logger.info("祝福墙后端 %s 就绪｜data=%s｜admin=%s｜配额 %s/%s 条每天",

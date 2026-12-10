@@ -31,8 +31,9 @@ def test_env_文件补进环境但不覆盖已有的(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", "/from/systemd")   # 真环境变量是权威，只是这里没写它
 
     assert cli.load_env_file(f) == 2
-    assert sqlalchemy_url(os.environ["DATABASE_URL"]) == \
-        "postgresql+asyncpg://u:p@127.0.0.1:5432/mytree"
+    # 这条只管"文件有没有读进环境"；TLS 那一项归 test_config 管，所以这里只看前缀
+    assert sqlalchemy_url(os.environ["DATABASE_URL"]).startswith(
+        "postgresql+asyncpg://u:p@127.0.0.1:5432/mytree")
     assert os.environ["ADMIN_TOKEN"] == "tok-from-file"
     assert os.environ["DATA_DIR"] == "/from/systemd"      # 没被文件里的值盖掉
 

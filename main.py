@@ -54,6 +54,7 @@ FRONTEND = ROOT / "frontend"
 ENV_FILE = ROOT / "backend" / ".env"
 RUN_FILE_NAME = "run.json"
 DEV_DB = "mytree"            # 内嵌库和"帮你建库"时用的库名，和 backend/.env 保持一致
+DEFAULT_DB_SSL = ""            # 与 backend/core/config.py::DB_SSL_DEFAULT 同值：空 = 不干预驱动的 TLS 默认
 
 # 转发时不该原样带过去的头部（逐跳头部 + 会让我们看不明白的两个）
 _STRIP_REQ = {"host", "connection", "keep-alive", "content-length", "accept-encoding",
@@ -104,13 +105,15 @@ def pgserver_hint() -> None:
     log("")
 
 
-def ensure_database(dsn: str) -> None:
+def ensure_database(dsn: str, ssl: str | None = None) -> None:
     """用别人的库时先探一次：库不存在就建一个（只建，绝不动已有的东西）。
     这样 B 路线真的只需要一行 DATABASE_URL，不必再教人用 psql。
 
-    连接用的是数据层同一套 SQLAlchemy 异步引擎（asyncpg 驱动）。
-    这里刻意不 import backend 里的东西——这一步跑在"依赖到底装没装对"被确认之前，
-    backend.core 万一有问题就会把一句有用的提示换成一段 traceback。
+    连接用的是数据层同一套 SQLAlchemy 异步引擎（asyncpg 驱动），DSN 规矩也复用
+    `backend.core.config.sqlalchemy_url` ——**包括 TLS 协商那一条**：库里只留 `hostssl` 时
+    明文启动包会被服务器直接关掉，两处规则不一致就会出现"main.py 说连不上、后端却连得上"
+    这种最费时间的分裂。万一 backend 那边导入不了（仓库被改坏 / 依赖没装全），
+    才退回本文件里那份只换驱动前缀的最小实现。
     """
     try:
         from sqlalchemy import text
@@ -118,7 +121,17 @@ def ensure_database(dsn: str) -> None:
     except ImportError:
         return
 
-    url = to_asyncpg_url(dsn)
+    try:
+        # 注意 sys.path：用 `python 绝对路径/main.py` 跑时脚本目录就在里面，
+        # 但从别的目录把工作目录切过去（或 IDE 配得不一样）时不一定在，
+        # 那会误报一句"用不了 backend.core.config"，把人带偏到依赖问题上去。
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        from backend.core.config import sqlalchemy_url as make_url
+    except Exception as e:
+        log(f"[db] 用不了 backend.core.config（{str(e)[:90]}），按最普通的 DSN 试")
+        make_url = to_asyncpg_url
+    url = make_url(dsn, ssl)
     if not url:
         log("[db] DATABASE_URL 不是 URI 形式，main.py 不猜它想连哪个库，交给后端报错")
         return
@@ -139,6 +152,18 @@ def ensure_database(dsn: str) -> None:
                 elif "refused" in msg or "could not connect" in msg or "No such file" in msg:
                     log("[db] 连不上那个地址 —— PostgreSQL 服务大概没在跑")
                     log("       services.msc 里找 postgresql-x64-* 启动它")
+                elif "closed in the middle of operation" in msg or "winerror 64" in msg.lower():
+                    # 2026-12-10 用户机器上真实卡住过的一行：同一个 DSN 用 psycopg3 连得上，
+                    # 换成 asyncpg 就成了"连接被半路关掉"，Windows 的 proactor 还叠一层 WinError 64。
+                    # 我第一版把它归因成"asyncpg 不发 SSLRequest"，**拿真库验过是错的**：
+                    # 0.30.0 / 0.31.0 不给 ssl 参数时都会先发 SSLRequest。
+                    # 所以这里不乱猜原因，只给一条能自己问出答案的路。
+                    log("[db] 连接被服务器半路关掉了（不是密码错，也不是端口没人听）。")
+                    log("     双击 dev\\dbcheck.bat —— 它会把库对 SSLRequest 的回答、")
+                    log("     明文启动包收不收、每种 TLS 模式各自的结果一次打全，照着判断段改。")
+                    log(f"     现在用的 DB_SSL={ssl if ssl is not None else DEFAULT_DB_SSL!r}"
+                        "（空=交给 asyncpg 自己；可选 disable / allow / prefer / require / verify-ca / verify-full）")
+                    log("     写在 backend\\.env 里那一行，改完重跑 main.py")
                 log(f"[db] ({msg[:140]}) —— 交给后端报错，先继续")
                 return
         finally:
@@ -161,19 +186,44 @@ def ensure_database(dsn: str) -> None:
     asyncio.run(run())
 
 
-def to_asyncpg_url(dsn: str) -> str:
-    """postgresql://… → postgresql+asyncpg://…；写全了的一律尊重。
-    和 backend/core/config.py::sqlalchemy_url 同一套约定，返回空串表示"这不是 URI"。
+def to_asyncpg_url(dsn: str, ssl: str | None = None) -> str:
+    """postgresql://… → postgresql+asyncpg://…，并按 `backend/core/config.py` 的规矩补 TLS。
+
+    这份只在 `backend.core.config` 导不进来时当备胎用（见 `ensure_database` 的说明），
+    所以它必须和那边**行为一致**——`tests/test_config.py` 里有一条拿同一串 DSN
+    把两边对着比的用例，改一边不改另一边当场就红。
+    返回空串表示"这不是 URI"（纯 libpq 关键字串 main.py 不猜）。
     """
+    from urllib.parse import parse_qsl, urlsplit, urlunsplit
+
     dsn = (dsn or "").strip()
     if "://" not in dsn:
         return ""
     scheme, rest = dsn.split("://", 1)
-    if "+" in scheme:
-        return dsn
-    if scheme not in ("postgres", "postgresql"):
+    driver, _, dialect = scheme.partition("+")
+    if driver not in ("postgres", "postgresql"):
         return ""
-    return f"postgresql+asyncpg://{rest}"
+    dialect = dialect or "asyncpg"
+    url = f"postgresql+{dialect}://{rest}"
+    if dialect != "asyncpg":
+        return url
+    mode = (DEFAULT_DB_SSL if ssl is None else ssl).strip().lower()
+    parts = urlsplit(url)
+    query = parse_qsl(parts.query, keep_blank_values=True)
+    keys = {k.lower() for k, _ in query}
+    sock = dict((k.lower(), v) for k, v in query).get("host", "")
+    if not (parts.hostname or "").strip() or sock.startswith("/"):
+        return url                                  # unix socket：TLS 没意义
+    if "sslmode" in keys and "ssl" not in keys:     # libpq 拼法翻成 asyncpg 认的名字
+        # 就算 mode 是空的也要翻：asyncpg 不认 sslmode，留着它报的是"未知参数"，
+        # 一句 ssl 都提不到，最难查
+        fixed = "&".join(f"ssl={v}" if k.lower() == "sslmode" else f"{k}={v}"
+                         for k, v in query)
+        return urlunsplit((parts.scheme, parts.netloc, parts.path, fixed, parts.fragment))
+    if "ssl" in keys or not mode:
+        return url
+    tail = f"{parts.query}&ssl={mode}" if parts.query else f"ssl={mode}"
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, tail, parts.fragment))
 
 
 def db_name(dsn: str) -> str:
@@ -193,7 +243,8 @@ def start_pg(args, cur: dict):
     """返回 (dsn, pgserver 对象或 None)。pgserver 起不来时给一条人能执行的退路。"""
     if cur.get("DATABASE_URL"):
         log("[db] using DATABASE_URL from backend/.env (your own PostgreSQL)")
-        ensure_database(cur["DATABASE_URL"])
+        # DB_SSL 没写就走默认（prefer）；写了空值就是"别干预 TLS"
+        ensure_database(cur["DATABASE_URL"], cur.get("DB_SSL"))
         return cur["DATABASE_URL"], None
 
     try:
@@ -223,17 +274,30 @@ def ensure_env_file(cur: dict, dsn: str, token: str, data_dir: str) -> None:
     head = ("# 本地开发用的配置。这个文件在 .gitignore 里，不会进仓库。\n"
             "# 键的完整列表见 backend/.env.example，分层含义见 backend/README.md。\n")
     vals = {"DATABASE_URL": dsn, "ADMIN_TOKEN": token, "DATA_DIR": data_dir,
+            "DB_SSL": DEFAULT_DB_SSL,      # 写出来是为了让人看得见这个开关（内嵌库是
+                                           # unix socket，这一项在那条路上不起作用）
             "AUTO_MIGRATE": "1", "SITE_NAME": "tingting-dev", "REQUIRE_APPROVAL": "0"}
     ENV_FILE.write_text(head + "\n" + "".join(f"{k}={v}\n" for k, v in vals.items()),
                         encoding="utf-8")
     log(f"[db] wrote {ENV_FILE.relative_to(ROOT)}")
 
 
-def backend_env(dsn: str, token: str, data_dir: str) -> dict:
+def backend_env(cur: dict, dsn: str, token: str, data_dir: str) -> dict:
+    """给 uvicorn 子进程的环境：先按 `backend/.env` 铺一层，再用"只有 main.py 知道的事"覆盖。
+
+    这里以前只转六个键，后果是**你在 .env 里写的其它配置对服务不生效**——
+    `DB_SSL`、`RATE_IP_DAY`、`REQUIRE_APPROVAL`、`CORS_ORIGINS` 都会被静静吃掉，
+    而 `backend.cli` 那条路反而读得到（它自己解析 .env）。这种"配了没反应"最难查，
+    所以改成整份透传，只有下面几项由启动器说了算。
+    """
     env = dict(os.environ)
-    env.update({"DATABASE_URL": dsn, "ADMIN_TOKEN": token, "DATA_DIR": data_dir,
-                "AUTO_MIGRATE": "1", "BEHIND_PROXY": "1",
-                "SITE_NAME": os.environ.get("SITE_NAME", "tingting-dev")})
+    env.update(cur)
+    env["DATABASE_URL"] = dsn                  # 可能是内嵌库给的，不是文件里那行
+    env["DATA_DIR"] = data_dir                 # 来自 --media-dir
+    env["BEHIND_PROXY"] = "1"                  # 本地那个 dev 服务器确实是反代
+    env["ADMIN_TOKEN"] = token                 # 文件里有就是文件里那个
+    env.setdefault("AUTO_MIGRATE", "1")        # 文件里写了 0 就尊重 0
+    env.setdefault("SITE_NAME", os.environ.get("SITE_NAME", "tingting-dev"))
     return env
 
 
@@ -542,7 +606,7 @@ def main() -> int:
     cur = read_env_file(ENV_FILE)
     token = cur.get("ADMIN_TOKEN") or "".join("%02x" % b for b in os.urandom(16))
     dsn, srv = start_pg(args, cur)
-    env = backend_env(dsn, token, str(media_dir))
+    env = backend_env(cur, dsn, token, str(media_dir))
     ensure_env_file(cur, dsn, token, str(media_dir))
     api_base = f"http://127.0.0.1:{args.api_port}"
 
