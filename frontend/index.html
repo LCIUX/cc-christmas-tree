@@ -235,10 +235,12 @@ html.touch #dock .dsep,html.touch #umenu .dsep{display:block}
    `#upanel{width:101px}` + `#upanel.wide{width:200px}`，由 `showMenu()/showForm()` 挂摘。
    实测（390×844 / DPR3，outputs/verify_menu.py）：
      菜单屏 101×44 —— 两颗按钮各 44×44（左 l=6、右 l=51），图标盒子 36px；
-     表单屏 200×291，多的 5px 全在提示行（14px/1.5 替掉 13px/1.4），是字体搬过去的副作用；
+     表单屏（文字档）200×237；出提示时 +42 = 279，长提示折两行 = 284
+       （提示行从 13px/1.4 提到 14px/1.5，是字体搬过去的副作用）；
      `.ubox` 174×132、送出键右距 10px，两屏都零横向溢出（scrollWidth == clientWidth）。
-   面板自己的 padding 归 0（胶囊要顶到两端），内缩**逐位等价**挪进 `#uform{padding:9px 11px 11px}`
-   （= 旧 7+2 / 7+4）→ 表单屏一像素没动。 */
+   面板自己的 padding 归 0（胶囊要顶到两端），内缩挪进 `#uform{padding:9px 11px 11px}`
+   —— 左中右与上下都与旧的 7+2 / 7+4 逐位相等。送出键抬高那次改的是 `.ubox{margin-bottom}`，
+   见 `#uform` 与 `.ubox` 两条注释。 */
 /* 定位仍是 **right:0**（挂在飞机珠正下方）。中间试过一次 `left:0` 让胶囊贴到 dock 的左边缘，
    他否了："我说的是格式对齐，不是完全要在他的下面，弄回原来的飞机按钮图标的下面"——
    要**对齐的是格式**（44 的格宽、6px 两端留白、1px 节奏位、36 的图标盒），不是位置。
@@ -315,7 +317,10 @@ html.touch #dock .dsep,html.touch #umenu .dsep{display:block}
   text-shadow:0 1px 2px rgba(0,0,0,.85),0 0 9px rgba(6,8,15,.92),0 0 22px rgba(6,8,15,.7)
 }
 /* 面板自己的 padding 挪到这里来了（菜单那一屏要顶到胶囊两端，不能有内缩）。
-   9/11/11 = 原来 `#upanel` 的 7px 加上这里的 2/4/4，逐位相等 → 表单屏一个像素没变。 */
+   9/11/11 = 原来 `#upanel` 的 7px 加上这里的 2/4/4，逐位相等 → 表单屏当时一个像素没动。
+   [2026-12-11 末] 中间我错把这里改成 `9px 11px 3px` 来"抬高送出键"——**抬错了**：
+   送出键的位置由它**上面**的内容决定，砍下内缩只会让面板底边贴到字上，看起来反而更沉。
+   所以这里恢复 11，真正的抬法在 `.ubox{margin-bottom}` 那一条（10 → 3）。 */
 #uform{display:none;padding:9px 11px 11px}
 #uform.on{display:block}
 .uhead{display:flex;align-items:center;gap:8px;padding:4px 6px 8px;color:#fff}
@@ -376,7 +381,11 @@ html.touch #dock .dsep,html.touch #umenu .dsep{display:block}
    所以 `border-radius` 一并去掉——没有底就没有可切的角；`position:relative` 必须留着，
    红色叉叉是按它定位在容器右上角的。照片的圆角由 `#u-shot{border-radius:12px;overflow:hidden}`
    自己管，跟材质无关。 */
-.ubox{position:relative;margin:0 2px 10px;padding:12px}
+/* [2026-12-11 末] `margin-bottom:10px → 3px` 才是"把送出键抬高"的正确旋钮：
+   它是送出键上面唯一的空隙（`.ufoot` 自己只有 2px 上内缩），砍这里等于整行往上走 7px，
+   面板同时矮 7（244 → 237），下方留白原封不动 → 看着就是"抬起来了"。
+   （对比：改 `#uform` 的下内缩只会把面板底边拽到字脚下，反而显得更沉——我第一趟就是这么错的。） */
+.ubox{position:relative;margin:0 2px 3px;padding:12px}
 /* 写字的地方透明地躺在玻璃上——边框、圆角、内发光全是 .glass/.grim 的，
    所以这里一个 border 都不写，也就没有"聚焦变黄边"这回事。 */
 #u-body{
@@ -767,7 +776,12 @@ const reduce = matchMedia('(prefers-reduced-motion:reduce)').matches && X.enable
 /* ---------- 尺寸与 DPR（§6：DPR 锁 2） ---------- */
 const cv = document.getElementById('sky'), ctx = cv.getContext('2d');
 let W=0,H=0,DPR=1;
-function resize(){
+/* KB = 软键盘正开着。为真时 resize() 直接不进（见下面的 kbCheck）：
+   安卓上键盘弹起会把 visualViewport.height 削掉一截，我们的 vv resize 监听于是把整幅画面按
+   "矮了一个键盘"重算——树、星野、排版全被往上顶，这正是用户报的现象。 */
+var KB = false;
+function resize(force){
+  if (KB && !force) return;   // 键盘期间冻结；force 只给"屏幕真的转了"这类必须重算的场合
   const sp0 = SPLIT; SPLIT = detectSplit();      // [v2.5] 分栏判定跟着设备状态走（TDZ：SPLIT 是下面的 let，第一次 resize 在 1400 行之后才跑）
   if (sp0 !== SPLIT && Q0('gldebug') !== null && console.warn) console.warn('[tingting] 分栏开关变了：' + sp0 + ' → ' + SPLIT);
   DPR = Math.min(2, window.devicePixelRatio||1);
@@ -797,6 +811,49 @@ function resize(){
   /* [v2.9] 窗口尺寸变了：照片墙的列宽/张数是按旧墙算的，漂超过 60px 就重建（墙宽 = 横向带宽） */
   if (WALL.built && Math.abs((WALL_BAND.r - WALL_BAND.l) * W - WALL.wallW) > 60) wallBuild(true);
 }
+
+/* ===========================================================================
+   [2026-12-11] 软键盘不该把画面顶起来（用户："手机竖屏时点聊天按钮弹出键盘，键盘会把整个页面
+   往上顶，能不能优化一下，别顶画面"）。
+
+   两件事叠在一起才造成那个现象：
+     ① 我们的 `resize()` 用 visualViewport 量高（v2.0 起，为了跟住 iOS 微信地址栏），
+        键盘一弹起 `visualViewport.height` 少掉一大截 → 画布尺寸、相机视口、照片墙全按
+        "屏幕矮了 300px"重算 → 整幅场景被压缩并往上挪；
+     ② Chrome 为了露出光标还会去滚 layout viewport（`html/body` 虽然是
+        `position:fixed;inset:0;overflow:hidden`，安卓上仍然能被滚出几十 px）。
+
+   对策就一句：**键盘期间冻结尺寸 + 把文档按在 0**。判定条件写得保守，避免误伤桌面：
+     - 只在触屏（`pointer:coarse`）上生效；
+     - 焦点必须在 textarea / 文本类 input 上（file 与按钮不算）；
+     - 且比"记下来的真实高度"矮过 120px（地址栏收放只有几十 px，不会误判）。
+   基线 kbH 只涨不跌，宽度一变就重设（转屏时高宽互换，不重设就会假阳性）。
+   键盘退去时**主动补跑一次 resize()**，画面立刻按真实尺寸复原。
+   这不是"自动降档"（那条他反对过）：画面内容一个都没减，只是不在键盘期间重算尺寸。
+   =========================================================================== */
+let kbH = 0, kbW = 0;
+function kbEditable(){
+  const a = document.activeElement;
+  if (!a) return false;
+  if (a.tagName === 'TEXTAREA') return true;
+  if (a.tagName !== 'INPUT') return false;
+  return !/^(file|button|checkbox|radio|submit|image|hidden|range|color)$/i.test(a.type || 'text');
+}
+function kbClamp(){ if (KB && window.scrollY) window.scrollTo(0, 0); }   // 顶回去的那点滚动抹平
+function kbCheck(){
+  if (!(matchMedia && matchMedia('(pointer:coarse)').matches)) return;   // 桌面完全不介入
+  const h = rawVH(), w = rawVW();
+  if (!kbH || w !== kbW){ kbH = h; kbW = w; }        // 首次 / 宽度变了（转屏）→ 重设基线
+  else if (h > kbH) kbH = h;                        // 只跟更高的读数走，键盘那一段不当基线
+  const want = kbEditable() && (kbH - h) > 120;
+  if (want === KB) return;
+  KB = want;
+  document.documentElement.classList.toggle('kb', want);   // 真机取证用：DevTools 里看 html.kb
+  if (!want) resize();                                     // 键盘退了，按真实尺寸补算一次
+}
+addEventListener('focusin', kbCheck);
+addEventListener('focusout', () => setTimeout(kbCheck, 160));  // 等键盘开始收起再判，免得早跑一步又冻住
+addEventListener('scroll', kbClamp, {passive:true});
 
 
 
@@ -1827,14 +1884,14 @@ function waitLand(ms){
 function enterRot(){
   ROT.on = true;
   de.classList.add('rotl');
-  resize();                 // 宽高互换：body 尺寸 + GL/2D 视口全部按横屏重排
+  resize(true);             // 宽高互换：body 尺寸 + GL/2D 视口全部按横屏重排（force：转屏必须算）
   syncRotBtn();
 }
 function exitRot(){
   if (!ROT.on) return;
   ROT.on = false;
   de.classList.remove('rotl');
-  resize();
+  resize(true);             // 同上：退出旋转兜底要真的重排，不能被键盘冻结挡住
   syncRotBtn();
 }
 async function goLandscape(){
@@ -2349,9 +2406,15 @@ function loadFonts(){
    ?split=1|0 强制分栏、?noptr=1 只用兜底输入。
    随 2D 兜底删掉的：?stage=（那一幕一幕是 2D 粒子链）、?grade=（2D 拼字的三档）、
    ?gl2d=（强制看 2D）、?glhold=（关掉帧率降档，本来就没有降档了）。 */
-addEventListener('resize', ()=>resize());
+/* 两条视口监听都要**先问键盘**（kbCheck 会把 KB 置位），然后才决定要不要真的重算——
+   KB 为真时 resize() 自己就不进（除非传 force）。某些安卓在
+   `interactive-widget=resizes-content` 下是 window 那条先动，所以两条都得走同一路。 */
+addEventListener('resize', () => { kbCheck(); resize(); });
 /* iOS：地址栏收放只发 visualViewport 的 resize，window 的那条高度还是旧值 */
-if (window.visualViewport) window.visualViewport.addEventListener('resize', ()=>resize());
+if (window.visualViewport){
+  visualViewport.addEventListener('resize', () => { kbCheck(); resize(); });
+  visualViewport.addEventListener('scroll', kbClamp);   // 键盘期间 Chrome 的 pan 也从这儿抹
+}
 resize();
 fillChrome();
 tryGL();          // 必须在 resize/各 const 都就位之后再起（afterGL 会读 MODE 与照片表）
