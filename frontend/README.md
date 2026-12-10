@@ -30,8 +30,9 @@
 - 字体四支，都做了子集化：前三支 SIL OFL 1.1，第四支（`xmas-kai`，上传弹窗文案用的
   阿里妈妈东方大楷）**不是 OFL**，是厂商声明永久免费商用、版权仍属阿里巴巴，只随页发 343 码位子集。
   明细、体积与重新裁字的命令见 `FONTS-NOTICE.md`。
-- 图标三枚（`assets/icons/`）：矢量原样内联进 `index.html`，只删掉了厂商留在 SVG 里的
-  `<metadata>` 水印、把 `fill` 改成 `currentColor`，路径未动。
+- 图标四枚（`assets/icons/`）：矢量原样内联进 `index.html`，只删掉了厂商留在 SVG 里的
+  `<metadata>` 水印、把 `fill` 改成 `currentColor`，路径未动。第四枚 `fanhui.svg` 是
+  表单屏的返回键（2026-12-11 替掉原来的"‹"字符，同时删掉了按钮底下那层灰蒙版）。
 
 ## 目录
 
@@ -41,7 +42,7 @@
     assets/photos/pNN.webp     57 张照片（按需流送，显存常驻上限 24 张）
     assets/fonts/*.woff2       四支子集字体
     assets/audio/changan-v2.mp3  BGM（见上面的授权说明）
-    assets/icons/*.svg         上传/照片/文本三枚图标的原件（页面里是内联副本）
+    assets/icons/*.svg         上传/照片/文本/返回四枚图标的原件（页面里是内联副本）
     robots.txt                 Disallow: / —— 这页不欢迎爬虫
 
 ## 只有一条渲染路径：WebGL2

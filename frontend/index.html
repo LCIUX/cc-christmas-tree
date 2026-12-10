@@ -331,11 +331,20 @@ html.touch #dock .dsep,html.touch #umenu .dsep{display:block}
 /* SplitText 拆出来的每个字。inline-block 是必须的：inline 元素不可变换，transform 会没反应。 */
 #u-title .sc{display:inline-block;will-change:transform,opacity}
 .uhead b{font-size:16px;letter-spacing:.045em;white-space:nowrap}
+/* 返回键：**底下那层灰蒙版整块删掉**（用户："不要按钮底下那层灰色的蒙版"）——
+   没有底，就没有什么可圆、可填的，所以 background / border-radius / font-size / line-height
+   一起清掉，只剩一个裸图标，颜色跟着 .uhead 的 currentColor 走（与标题同白）。
+   按压反馈改用透明度：dock 上那三枚本来也是只用明暗（`#rotate:active{opacity:1}`、
+   `#music.muted` 调 opacity），不出现任何色块，这样才和上面一致。 */
 .uback{
-  flex:0 0 auto;width:26px;height:26px;border:0;border-radius:50%;background:rgba(255,255,255,.10);
-  color:#fff;font-size:16px;line-height:1;cursor:pointer;display:grid;place-items:center
+  flex:0 0 auto;width:28px;height:28px;border:0;background:none;padding:0;
+  color:#fff;cursor:pointer;display:grid;place-items:center;transition:opacity .16s ease
 }
-.uback:active{background:rgba(255,255,255,.2)}
+/* 28px 盒子 → 可见墨迹约 8×15（这枚占画布 28%×53%），和 16px 的楷体标题齐平。
+   注意上面 `.uhead .icon` 那条是 36px（给整排图标定的通用尺寸），这里按 .uback 的特异性盖回 28;
+   要更大气味就把这里改成 36 → 可见约 10×19。 */
+.uback .icon{width:28px;height:28px;display:block;color:#fff;pointer-events:none}
+.uback:active{opacity:.55}
 /* 预览容器：**不描边、不垫底色**（用户要的），底板就是一张紧贴在图外面的壳——
    padding:0、无 background、无那圈 1px 亮边，圆角由 overflow:hidden 直接切图片自己。
    横图/竖图/方图都按原比例完整显示（见下面 img 的 max-* 夹取）。 */
@@ -681,7 +690,18 @@ html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-
   </div>
   <div id="uform">
     <div class="uhead tshadow">
-      <button class="uback" id="u-back" type="button" aria-label="返回">&#8249;</button>
+      <!-- [2026-12-11] 返回键从"‹"字符改成用户给的 fanhui.svg（内联，路径一字未动，
+           只删掉厂商留在 SVG 里的 <metadata> 水印、把 fill 换成 currentColor，
+           与另外三枚同一套做法；原件在 assets/icons/fanhui.svg）。
+           实测这枚墨迹占画布 28%×53%（223×420 / 800）且**正好居中**，
+           所以 28px 的盒子看到约 8×15——比原来那个 16px 的 ‹ 略大一点，和 16px 的楷标题齐平。 -->
+      <button class="uback" id="u-back" type="button" aria-label="返回">
+        <svg class="icon" viewBox="0 0 800 800" aria-hidden="true">
+        <g transform="translate(-59.187943,1056.853286) scale(0.168648,-0.168648)" fill="currentColor" stroke="none">
+        <path d="M3094 4978 c-966 -981 -1022 -1039 -1029 -1069 -4 -15 0 -40 8 -60 9 -20 247 -268 594 -617 557 -562 579 -583 615 -582 56 0 98 40 98 93 0 42 -1 42 -545 587 -300 300 -545 550 -545 555 0 5 91 102 203 215 224 227 700 713 815 831 65 67 74 81 74 114 0 51 -42 95 -92 95 -34 0 -48 -12 -196 -162z"/>
+        </g>
+        </svg>
+      </button>
       <b id="u-title">写一段心里话</b>
     </div>
     <!-- [2026-12-10] 写入区本身改成一块玻璃（.glass + gf-ubox 位移滤镜 + 高光/亮边），
