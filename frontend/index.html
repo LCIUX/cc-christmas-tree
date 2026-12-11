@@ -420,9 +420,15 @@ html.touch #dock .dsep,html.touch #umenu .dsep{display:block}
    （对比：改 `#uform` 的下内缩只会把面板底边拽到字脚下，反而显得更沉——我第一趟就是这么错的。） */
 .ubox{position:relative;margin:0 2px 3px;padding:12px}
 /* 写字的地方透明地躺在玻璃上——边框、圆角、内发光全是 .glass/.grim 的，
-   所以这里一个 border 都不写，也就没有"聚焦变黄边"这回事。 */
+   所以这里一个 border 都不写，也就没有"聚焦变黄边"这回事。
+   [2026-12-11 末] 高度钉成 **72**（原 108）：他说"这个面板不用这么大"，选的是**只缩高度**，
+   宽度那两态（菜单 101 / 表单 200）一个字没动。为什么必须写成显式 px、留着 `min-height` 一起写：
+   textarea 带 `rows="5"`，框高本来是**被字号撑出来的**（5 × 14 × 1.55 = 108.44），
+   不显式钉住的话，改字号、改 rows 都会把整块面板拽大拽小（下面 16px 那条就撞上过）。
+   72 = 16px × 1.55 ≈ 2.9 行，超出就在框里滚（滚动条已藏），不会把面板撑高。
+   连带效果：面板 237 → **201** = 9 + 标题 40 + 写入区 96(12+72+12) + 3 + 送出行 42 + 11。 */
 #u-body{
-  display:block;width:100%;min-height:106px;height:108px;border:0;outline:none;background:transparent;
+  display:block;width:100%;min-height:72px;height:72px;border:0;outline:none;background:transparent;
   color:#fff;font:inherit;font-size:14px;line-height:1.55;resize:none;overscroll-behavior:contain;
   user-select:text;-webkit-user-select:text;touch-action:auto;padding:0;margin:0;
   scrollbar-width:none;-ms-overflow-style:none
@@ -433,7 +439,8 @@ html.touch #dock .dsep,html.touch #umenu .dsep{display:block}
    震荡之一。16px 是这个自动放大的门槛，越线就不放大。只压 html.touch，桌面仍是 14px。
    代价本来会有 15.6px：textarea 带着 `rows="5"`，**框高原本是被字号撑出来的**
    （5 × 14px × 1.55 = 108.44），改 16px 就变 124 → 面板 237 → 253。所以顺手把高度钉成
-   `height:108px`（见上一条 #u-body），框高与字号解耦，面板回到他核过的 237。 */
+   `height:108px`（见上一条 #u-body），框高与字号解耦，面板当时回到他核过的 237
+   ——同日末他把高度收到 72，面板 201，那条钉法仍然有效（`height` 现在写的是 72）。 */
 html.touch #u-body{font-size:16px}
 #u-body::-webkit-scrollbar{display:none;width:0;height:0}
 /* 提示住在**用户要打字的那个位置**——玻璃框里的第一行，光标落点正上方，读起来像 placeholder。
@@ -444,7 +451,10 @@ html.touch #u-body{font-size:16px}
 #u-note:empty{display:none}
 #u-note.tone-bad{color:#ffc0b0}
 #u-note.tone-ok{color:var(--gold)}
-.ufoot{display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:2px 6px 2px}
+/* [2026-12-11 末] 右内缩 6 → **0**：送出的位置由「`#uform` 的 11 + 这条 + `.usend` 的右内宽」
+   三段加出来，旧值合计 11+6+22 = **39px**（字右缘到面板右缘）。他"往右移动一点"，
+   要的是 27，所以这条让 6，剩下的 11 是外壳内缩（与标题行、写入区同一竖线），不再让。 */
+.ufoot{display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:2px 0 2px 6px}
 /* 送出键 = **纯文本按钮**（2026-12-11 用户："送出按钮也是，不要叠一层也太玻璃了，有文本按钮就好"）：
    没底色、没边框、没圆角、没那两层蒙皮，字交给 `.usend b`（东方大楷 400 / 15.5px）。
    三步演变都在这条注释里：金色渐变（第四种材质）→ 2026-12-10 改成和左边一样的玻璃 → 现在退成文本。
@@ -452,10 +462,14 @@ html.touch #u-body{font-size:16px}
    `<button>` 的用户代理样式（iOS Safari 会画一颗浅灰胶囊）就会露出来。
    min-width/min-height 留着——进度回显（4% / 97% / 已送出）在里面换字，尺寸不能一跳一跳。 */
 .usend{
-  position:relative;border:0;background:none;padding:9px 20px;cursor:pointer;
+  position:relative;border:0;background:none;padding:9px 16px 9px 20px;cursor:pointer;
   -webkit-appearance:none;appearance:none;
   min-width:78px;min-height:38px;
-  display:inline-flex;align-items:center;justify-content:center;
+  /* 对齐改成 flex-end：字是 33.9 宽、框是 78 宽，居中会让字右边再多出 4px 的余量
+     （实测 31.1 而不是 27）。**这条必须写在下面那行原位**——同一个块里 `justify-content`
+     写两次是"后写的赢"，我第一次把它加在 min-width 那行反而整条失效（同一个类名撞车的老坑）。
+     进度回显（4% / 97% / 已送出）也跟着右对齐，与"送出"同一条竖线。 */
+  display:inline-flex;align-items:center;justify-content:flex-end;
   color:#fff;font:inherit
 }
 .usend b{position:relative;z-index:2;font-size:15.5px;letter-spacing:.06em;
