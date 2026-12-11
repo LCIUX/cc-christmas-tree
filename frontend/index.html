@@ -3,7 +3,10 @@
 <head>
 <meta name="robots" content="noindex,nofollow">
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
+<!-- interactive-widget=resizes-visual：键盘只缩 visual viewport，**不缩 layout viewport 与 vh**，
+     这是"弹键盘别顶画面"的正解（Chrome 108+/新版微信 XWeb 认；老 webview 整条 token 直接忽略，
+     由 JS 里的 KB 冻结 + html.kb 的 --kbh 顶高度兜底）。 -->
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no,interactive-widget=resizes-visual">
 <meta name="theme-color" content="#06080F">
 <title>听听圣诞快乐</title>
 <!-- [v2.67] favicon：内联一张暖金四角星（data URI，无额外请求）。
@@ -34,6 +37,17 @@
    overscroll-behavior 一起封掉；touch-action:none 落在 body，是为了让双指被当成"缩放树"
    而不是"放大文档"（§4.3 红线 2）。画布尺寸的高度用 visualViewport 量，不再依赖 --vh。 */
 html,body{height:100%;overflow:hidden;position:fixed;inset:0;width:100%}
+/* 软键盘期间把画面各层顶回"没有键盘时"的完整高度（--kbh 由 kbCheck 写死成 px）。
+   微信/部分安卓 webview 会把 layout viewport 一起缩掉，`position:fixed;inset:0;height:100%`
+   于是跟着变矮 → 画布位图被压进短框、13vh/58vh 那几处排版也跟着挪，看上去就是"页面被顶上去"。
+   这里用固定 px 顶回去，多出来的一段正好被键盘自己盖住，画面一动不动。
+   首选解其实是 <meta viewport> 里的 `interactive-widget=resizes-visual`（现代 Chromium 上
+   layout viewport 与 vh 压根不动）；这条是给不认那个 token 的老 webview 兜底。
+   `:not(.rotl)` 是避让 CSS 旋转兜底——那条路径下 body 的宽高由 JS 互换写法管，别跟它抢。 */
+html.kb:not(.rotl) body,
+html.kb:not(.rotl) #gl,
+html.kb:not(.rotl) #sky,
+html.kb:not(.rotl) #wall{height:var(--kbh,100%)}
 body{
   background:var(--bg); color:var(--ink);
   font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
@@ -820,16 +834,23 @@ function resize(force){
      ① 我们的 `resize()` 用 visualViewport 量高（v2.0 起，为了跟住 iOS 微信地址栏），
         键盘一弹起 `visualViewport.height` 少掉一大截 → 画布尺寸、相机视口、照片墙全按
         "屏幕矮了 300px"重算 → 整幅场景被压缩并往上挪；
-     ② Chrome 为了露出光标还会去滚 layout viewport（`html/body` 虽然是
-        `position:fixed;inset:0;overflow:hidden`，安卓上仍然能被滚出几十 px）。
+     ② 更狠的是**微信/部分安卓 webview 会把 layout viewport 一起缩掉**：`html/body` 是
+        `position:fixed;inset:0;height:100%`，视口一变矮，这些层连 `vh` 单位的排版
+        （#corner 的 13vh、#u-shot 的 58vh）全跟着缩——就算 JS 不动，画面也已经被顶起来了；
+     ③ Chrome 为了露出光标还会去滚 layout viewport。
 
-   对策就一句：**键盘期间冻结尺寸 + 把文档按在 0**。判定条件写得保守，避免误伤桌面：
-     - 只在触屏（`pointer:coarse`）上生效；
-     - 焦点必须在 textarea / 文本类 input 上（file 与按钮不算）；
-     - 且比"记下来的真实高度"矮过 120px（地址栏收放只有几十 px，不会误判）。
-   基线 kbH 只涨不跌，宽度一变就重设（转屏时高宽互换，不重设就会假阳性）。
-   键盘退去时**主动补跑一次 resize()**，画面立刻按真实尺寸复原。
-   这不是"自动降档"（那条他反对过）：画面内容一个都没减，只是不在键盘期间重算尺寸。
+   所以这次是**三层一起堵**：
+     A) `<meta viewport>` 加 `interactive-widget=resizes-visual` —— 现代 Chromium 的正解：
+        键盘只缩 visual viewport，layout viewport 与 vh 单位**完全不动**，② 直接消失。
+     B) **聚焦即冻结**（不再等"矮过 120px"才判定）：键盘是边动画边发 resize 的，
+        上一版卡在阈值上，第一批中间态（只矮几十 px）已经偷偷把画布重算了一遍，
+        等真的判定成立时画面已经跳过了——这就是他"还是有"的原因。
+     C) `html.kb` 期间用 JS 记下的完整高度 `--kbh` 把 `body/#gl/#sky/#wall` 顶回原高，
+        多出来的一段被键盘自己盖住；A 不管用的老 webview 靠这条兜住。
+   判定仍写得保守：只在触屏上、焦点必须在 textarea/文本 input（file 与按钮不算）、
+   宽度一变就当作转屏强制重算（不是键盘）。键盘退去（focusout 延后 160ms 再判）
+   → 解冻并主动补跑一次 `resize()`。这不是"自动降档"（那条他反对过）：
+   画面内容一个都没减，只是不在键盘期间重算尺寸。取证：DevTools 里看 `html.kb` 与 `--kbh`。
    =========================================================================== */
 let kbH = 0, kbW = 0;
 function kbEditable(){
@@ -843,13 +864,19 @@ function kbClamp(){ if (KB && window.scrollY) window.scrollTo(0, 0); }   // 顶�
 function kbCheck(){
   if (!(matchMedia && matchMedia('(pointer:coarse)').matches)) return;   // 桌面完全不介入
   const h = rawVH(), w = rawVW();
-  if (!kbH || w !== kbW){ kbH = h; kbW = w; }        // 首次 / 宽度变了（转屏）→ 重设基线
-  else if (h > kbH) kbH = h;                        // 只跟更高的读数走，键盘那一段不当基线
-  const want = kbEditable() && (kbH - h) > 120;
-  if (want === KB) return;
-  KB = want;
-  document.documentElement.classList.toggle('kb', want);   // 真机取证用：DevTools 里看 html.kb
-  if (!want) resize();                                     // 键盘退了，按真实尺寸补算一次
+  const turned = !kbW || w !== kbW;                  // 宽度变了 = 转屏，不是键盘
+  if (turned){ kbW = w; kbH = h; }
+  else if (!KB && h > kbH) kbH = h;                  // 没键盘时才跟着更高的读数走
+  const want = kbEditable();                         // ← 聚焦即冻结（B 条的关键）
+  if (want !== KB){
+    KB = want;
+    const root = document.documentElement;
+    root.classList.toggle('kb', KB);
+    if (KB){ kbH = Math.max(kbH, h); root.style.setProperty('--kbh', kbH + 'px'); }
+    else resize();                                   // 键盘退了，按真实尺寸补算一次
+    return;
+  }
+  if (KB && turned) resize(true);                    // 键盘期间真转屏了也得重算
 }
 addEventListener('focusin', kbCheck);
 addEventListener('focusout', () => setTimeout(kbCheck, 160));  // 等键盘开始收起再判，免得早跑一步又冻住

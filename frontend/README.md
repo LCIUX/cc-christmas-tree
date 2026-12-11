@@ -147,32 +147,41 @@
 
 ## 软键盘弹起不再把画面顶起来（2026-12-11）
 
-用户报的现象："手机竖屏点聊天按钮 → 键盘弹出 → 键盘会把整个页面往上顶"。
-根因**不是浏览器在捣乱，是我们自己跟着键盘重算了画面**：`resize()` 从 v2.0 起按
-`visualViewport.height` 量高（为了跟住 iOS 微信地址栏的收放），键盘一弹起那个高度少掉一大截，
-于是画布尺寸、相机视口、照片墙全按"屏幕矮了 300px"重排 —— 树和星野就被压扁并往上挪；
-Chrome 为了露出光标还会顺手去滚 layout viewport（`html/body` 虽然
-`position:fixed;inset:0;overflow:hidden`，安卓上仍能被滚出几十 px）。
+用户报的现象："手机竖屏点聊天按钮 → 键盘弹出 → 键盘会把整个页面往上顶"。第一版只做了 JS 冻结，
+他在微信里再试**仍然被顶**，于是查到底有三层原因，现在三层一起堵：
 
-对策：**键盘期间冻结尺寸 + 把文档按在 0**（`KB` 这个全局开关 + `kbCheck()`）：
+① **`resize()` 自己跟着键盘重算**。`resize()` 从 v2.0 起按 `visualViewport.height` 量屏幕高
+（为了跟住 iOS 微信地址栏的收放），键盘一弹起那个数少掉一大截 → 画布尺寸、`GL.setViewport`、
+照片墙全按"屏幕矮了 300px"重排，树和星野就被压扁往上挪。
+② **微信/部分安卓 webview 会把 layout viewport 一起缩掉**：`html/body` 是
+`position:fixed;inset:0;height:100%`，视口一变矮这些层连 `13vh`/`58vh` 那几处排版都跟着缩——
+**JS 一行不动也照样被顶**。
+③ Chrome 为了露出光标还会去滚 layout viewport。
 
-- 判定三条同时成立才算键盘：触屏（`pointer:coarse`）、焦点在 textarea/文本类 input 上
-  （`file`/按钮不算）、且比记下来的基线高度矮过 **120px**。基线只涨不跌、**宽度一变就重设**，
-  否则转屏（高宽互换）会被误判成键盘。
-- `resize(force)` 多了个参数：`KB` 为真时它直接不进；`enterRot()/exitRot()` 那两处传 `true`
-  强制重算（转屏必须算）。两条视口监听（`window` 与 `visualViewport`）都改成先 `kbCheck()` 再 `resize()`，
-  因为某些安卓在 `interactive-widget=resizes-content` 下是 window 那条先动。
-- 键盘退去（`focusout` 延后 160ms 再判，早跑一步会又冻住）→ 解冻并**主动补跑一次 `resize()`**。
-- `window`/`visualViewport` 的 scroll 上挂 `kbClamp()`：只在 KB 期间 `scrollTo(0,0)`。
-- 这**不是**运行时自动降档（那个他明确反对过）：画面内容一个都没减，只是不在键盘期间重算尺寸。
-- 取证用：`html.kb` 这个类会跟着键盘状态亮/灭，DevTools 里一眼看到判定对不对。
+对策：
 
-沙箱里放不出真键盘，所以 `outputs/verify_kb.py` 是**机制验证**：用 CDP
-`Emulation.setDeviceMetricsOverride` 把 `visualViewport` 从 844 改到 520，断言
-① `KB`/`html.kb` 亮起 ② `#sky` 画布与全局 `H` **没有**跟着变矮 ③ 恢复后解冻并补算回 844
-④ **没聚焦输入框时同样的改高度照常重算**（H 844→620）—— 最后这条是关键，证明没把正常 resize 一起冻死。
-10 项全 OK。**真机那一下还得他自己点一次**：如果某些机型仍往上窜，就把阈值 120 调到 160，
-或在 `#u-body` 聚焦时干脆让弹窗先 `blur()` 再送。
+- **A) `<meta viewport>` 加 `interactive-widget=resizes-visual`**（Chrome 108+/新版微信 XWeb 认，
+  老 webview 会整条忽略 token）：键盘只缩 visual viewport，**layout viewport 与 vh 单位不动** → ② 直接消失。
+- **B) 改成"聚焦即冻结"**，不再等"矮过 120px"才判定。这是第一版失效的真正原因：键盘是边动画边发
+  resize 的，第一批事件只矮几十 px，卡在阈值上就放它们过去重算了一次，等判定成立时画面已经跳完。
+  现在 `kbCheck()` 只看"触屏 + 焦点在 textarea/文本 input（`file` 与按钮不算）"，
+  **focusin 当下就 `KB=true`**，一个中间态都不让进；宽度一变认作转屏并 `resize(true)` 强制重算；
+  `focusout` 延后 160ms 再判（早跑一步会在键盘还开着时又冻住），解冻时主动补跑一次 `resize()`。
+- **C) `html.kb:not(.rotl) body/#gl/#sky/#wall{height:var(--kbh)}`**：`--kbh` 是冻结那一刻写下的
+  完整屏幕高度，A 不管用的老 webview 靠它把画面顶回原高，多出来的一段被键盘自己盖住。
+  `:not(.rotl)` 是避让 CSS 旋转兜底（那条路径 body 宽高由 JS 互换写法管）。
+- KB 期间 `window`/`visualViewport` 的 scroll 都走 `kbClamp()` → `scrollTo(0,0)`，抹掉 ③。
+- `resize(force)` 多一个参数：KB 为真时不进，`enterRot()/exitRot()` 传 `true`；
+  window 与 visualViewport 两条 resize 监听都改成先 `kbCheck()` 再 `resize()`。
+- **这不是运行时自动降档**（那条他明确反对过）：画面内容一个都没减，只是不在键盘期间重算尺寸。
+  取证：DevTools 里看 `html.kb` 与 `html` 上的 `--kbh`。
+
+`outputs/verify_kb.py` 13 项 OK。沙箱放不出真键盘，但 CDP 的
+`Emulation.setDeviceMetricsOverride` **确实会缩 layout viewport**（`docH` 844→780→520 都跟着变），
+所以这就是微信那种情形的等价场景：断言聚焦后立刻 `KB=true`、只矮 64px 的中间态也算、
+`#sky` 位图与全局 `H` 始终不变、`--kbh=844px` 下 `#sky/body` 的 CSS 高度仍是 844 而文档只有 520、
+键盘退去后解冻补算；关键反向项是**没聚焦时同样改高度 H 照常 844→620**（没把正常 resize 冻死）。
+真机验证记得让微信**彻底重开页面**（微信缓存 HTML，光下拉刷新可能拿不到新的 meta）。
 
 ## 手机端点开上传弹窗会卡：诊断记录与最终取舍
 
