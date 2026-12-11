@@ -35,6 +35,30 @@ def test_传图当场就公开_201_带_location(client, unique_ip):
     assert data["id"] in [x["id"] for x in listing]
 
 
+def test_kind_image_只回带图的_默认行为不变(client, unique_ip):
+    """照片轮播需要"只有图的那几条"。表和模型里没有"内容类型"这一列
+    （图和文字靠 `image_sha1` / `body` 是否为空区分），所以筛选必须落在 SQL 里——
+    让前端自己翻几页去筛，文字一多就凑不满一批图。
+    同时守住**默认 `kind=all` 一个字没变**（线上现在的取数走的就是默认）。
+    """
+    img = helpers.upload_image(client, image=helpers.unique_image(640, 480),
+                               headers=unique_ip()).json()["data"]
+    txt = client.post("/api/texts", json={"text": "只有一句话"},
+                      headers=unique_ip()).json()["data"]
+
+    both = client.get("/api/submissions?limit=50").json()["data"]
+    assert {img["id"], txt["id"]} <= {x["id"] for x in both}, "默认列表图文都要在"
+
+    only = client.get("/api/submissions?limit=50&kind=image").json()["data"]
+    ids = {x["id"] for x in only}
+    assert img["id"] in ids and txt["id"] not in ids
+    assert all(x["image"] for x in only), "kind=image 里不该混进纯文字"
+    assert len(only) < len(both)
+
+    # 乱填要挡在入口，不要"未知值当成 all"悄悄放过
+    assert client.get("/api/submissions?kind=%E4%B9%B1%E5%A1%AB").status_code == 422
+
+
 def test_不带图片字段_400(client, unique_ip):
     r = helpers.upload_image(client, image=None, headers=unique_ip())
     assert r.status_code == 400

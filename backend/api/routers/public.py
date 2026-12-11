@@ -106,9 +106,12 @@ async def list_submissions(
     request: Request,
     limit: int = Query(24, ge=1, le=100),
     before: int | None = Query(None, ge=1, description="上一页最后一条的 id"),
+    kind: str = Query("all", pattern="^(all|image)$",
+                      description="`image` = 只回带图的那几条（照片轮播用）；默认 `all` 不变"),
 ) -> PublicList:
     s = deps.get_settings(request)
-    rows = await submissions.list_public(deps.get_db(request), limit=limit, before_id=before)
+    rows = await submissions.list_public(deps.get_db(request), limit=limit, before_id=before,
+                                         kind=kind)
     return PublicList(
         data=[to_public(r, s) for r in rows],
         meta=PageMeta(limit=limit, next_before=rows[-1].id if len(rows) == limit else None),

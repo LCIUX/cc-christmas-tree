@@ -1295,6 +1295,7 @@ function afterGL(){
   GL.setDragging(ptr.size);
   if (MODE.ready) applyText();
   pushPhotos();
+  ROTA.start();                      // [轮播] 照片进了显存之后才开：没图可换就没必要起定时器
   morphTick(0);                      // 当帧就把所有 uniform 刷一遍，别等下一帧
 }
 function glTick(now, dt){
@@ -1577,6 +1578,11 @@ function preparePhotos(){
   });
   PHOTO_LIST = list;
   pushPhotos();
+  /* [轮播] 起轮播必须挂在**这里**，不能只挂在 afterGL：脚本末尾的顺序是
+     `tryGL()` 先跑、`preparePhotos()` 在 loadFonts().then 里后跑（照片要提前到开场期下载，v2.73），
+     所以 afterGL 那一刻 PHOTO_LIST 还是空的，start() 会直接退回、永远不再有机会。
+     两处都调，start() 自己有 started 幂等。 */
+  ROTA.start();
 }
 let PHOTO_LIST = [];
 /* GL 是在 tryGL() 之后才有的（重试成功时 preparePhotos 早就跑完了），
@@ -1584,7 +1590,181 @@ let PHOTO_LIST = [];
 function pushPhotos(){
   if (!GL || !PHOTO_LIST.length) return;
   try { GL.setPhotos(PHOTO_LIST); } catch (err) { if (console.warn) console.warn('[photo] 装载失败：', err && err.message); }
+  /* [轮播] setPhotos 会把每一格的内容退回"本地那张"（重建记录）。掉过显卡上下文之后
+     afterGL 又跑一次 pushPhotos，若不让轮播重新认领，owners 还记着旧数字 → 再也不会补第二遍。
+     resync 自带 started 判断；两个调用点（preparePhotos / afterGL）都在这行脚本执行之后，不会踩 TDZ。 */
+  ROTA.resync();
 }
+
+/* ================== [轮播] 访客照片进星云海 ==================
+   规则（2026-12-12 与用户逐条定下）：
+     · 只动**第二幕的星云照片海**。第三页那面 DOM 墙（用户口述的 wallOrder 列序）不参与轮播。
+     · 槽位数 = content.js 里照片的张数，**位置一个不动**：GL 的格子是按序号算出来的
+       （黄金角 + 半径 + spread=(n-12)/62 + sizeK=√(14/n)），张数一改整片星河重排。
+       所以访客图只能"同格换内容"，绝不能"往列表里加一张"。
+     · 默认每格站着自己那张本地照片；**访客图来抢格子**：
+       一张访客图在某个周期里 claimed 的格子 = hash(key, 周期) % N，抢到就把那格的本地照片顶掉。
+     · **被顶掉的不消失**：下一个周期哈希换一批，没被抢的格子就自己回来了（"轮播回来"）。
+     · 周期 20 分钟，**按墙上时钟算** → 所有人看到同一棵（不是各浏览器自己轮）。
+     · 不设外来图上限：传得多的时候格子就都被占，这是用户明确要的（他打算把内置照片删掉、
+       以后都走上传）。
+     · 刚上传的那张**立刻占一格**，不等周期；正在放大看的那张永远不被换掉。
+   降级：拿不到接口（Pages 上没有 /api、后端没起、跨源被挡）→ 池子空 → 一格都不换，
+   画面与今天完全一致。轮播是**锦上添花**，坏了不许影响看树。 */
+const ROTA = (() => {
+  const PERIOD_MS = 20 * 60 * 1000;      // 轮播周期（重新抢格子）
+  const POLL_MS = 5 * 60 * 1000;         // 拉新图的间隔（周期之外也想知道有人传了）
+  const PAGE = 100, MAXPOOL = 600;       // 单次最多翻几页 / 池子封顶（翻页成本与内存都有限）
+  const API = (Q.get('api') || X.apiBase || '/api').replace(/\/+$/, '');
+  const OFF = Q.get('norota') !== null || X.photoRotate === false;   // ?norota=1 关轮播（取证/排障用）
+  let pool = [], owners = {}, pins = {}, timer = 0, period = -1, started = false, fetching = false;
+
+  /* 32 位 FNV-1a：跨浏览器逐位一致（Math.random / Date 参与的话就不一致了），
+     这是"所有人看到同一棵"的全部依赖。 */
+  const hash = (s) => {
+    let h = 0x811c9dc5;
+    for (let k = 0; k < s.length; k++){
+      h ^= s.charCodeAt(k);
+      h = (h + (h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24)) >>> 0;
+    }
+    return h >>> 0;
+  };
+  const nowPeriod = () => Math.floor(Date.now() / PERIOD_MS);
+  const keyOf = (it) => it.key;
+  /* 抢格子：同一格多个来抢时，分数高者得。分数 = 该访客图在本周期的哈希；
+     **本周期内刚传的**再加一个高位，保证新东西立刻挤得进去（用户："立刻出现"）。 */
+  const score = (it, P) => hash(keyOf(it) + '#' + P) + ((it.fresh ? 0x80000000 : 0) >>> 0);
+  const claim = (it, P, n) => hash(keyOf(it) + '@' + P) % n;
+
+  function plan(n){
+    const P = period, best = new Array(n).fill(null);
+    /* pins = 本机强插的格子（刚传完那张）。它们的分数封顶，谁也抢不走，
+       但要给一个**真的属于这格的**条目，否则 apply 会以为"没人占"把它抹掉。 */
+    for (const k in pins){
+      const s = +k;
+      if (s >= 0 && s < n) best[s] = { it: pins[k], sc: 0xFFFFFFFF };
+    }
+    for (const it of pool){
+      const s = claim(it, P, n), sc = score(it, P);
+      if (!best[s] || sc > best[s].sc) best[s] = { it, sc };
+    }
+    return best;
+  }
+  /* 把一格的"应该站谁"落到 GL + 页面那两份平行列表上。
+     GL 侧同格换 src（不重排）；页面侧 PHOTOS[i] 与 #sky 的缓存必须一起改，
+     否则会出现"星海里是这张、点开是那张"——这是本功能最容易穿帮的地方。 */
+  function put(i, it){
+    const home = PHOTO_LIST[i]; if (!home) return false;
+    const src = it ? it.src : home.src;
+    let moved = false;
+    try { moved = !!(GL && GL.swapPhoto && GL.swapPhoto(i, { src,
+             date: (it && it.date) || home.date || '', caption: (it && it.caption) || '' })); } catch (_){}
+    const rec = PHOTOS[i];
+    if (rec && rec.src !== src){
+      rec.src = src; rec.date = (it && it.date) || ''; rec.aspect = 0;
+      rec.ok = false; rec.img = null; rec.loading = false; rec.offFrames = 0;
+      if (typeof FOCUS_IMG !== 'undefined' && FOCUS_IMG) FOCUS_IMG[i] = null;   // 放大层重新取图
+      moved = true;
+    }
+    return moved;
+  }
+  /* 应用一次计划。`only` 指定只动某一格（刚上传的那张）；否则整片对齐。
+     正在放大看的那格绝不动——用户正盯着，换掉比不换更糟。 */
+  function apply(only){
+    if (!GL || !PHOTO_LIST.length) return;
+    const n = PHOTO_LIST.length, best = plan(n);
+    let focusSlot = -1;
+    try { focusSlot = (typeof GL.focus === 'number') ? GL.focus : -1; } catch (_){}
+    const slots = (typeof only === 'number') ? [only] : Array.from({ length: n }, (_, i) => i);
+    for (const i of slots){
+      if (i === focusSlot) continue;
+      const want = best[i] ? best[i].it : null;
+      if (owners[i] === (want ? want.key : '')) continue;      // 这格没变化
+      if (put(i, want)) owners[i] = want ? want.key : '';
+    }
+  }
+  /* 刚传完那张：不等周期，直接给它挑一格。优先挑**此刻不在屏幕上**的格子（看不见→不跳戏），
+     全是屏幕上的就退回按哈希算出来的那一格。 */
+  function announce(item){
+    if (OFF || !item || !item.src || !PHOTO_LIST.length) return;
+    const n = PHOTO_LIST.length;
+    item.fresh = true; item.key = 'sub:' + item.id;
+    const at = pool.findIndex(p => p.key === item.key);
+    if (at >= 0) pool[at] = item; else pool.push(item);
+    let free = [];
+    try { free = (GL.offScreenSlots && GL.offScreenSlots()) || []; } catch (_){}
+    const P = period;
+    const slot = free.length ? free[hash(item.key + '!now') % free.length] : claim(item, P, n);
+    pins[slot] = item;                             // 强插：这一格本周期归它（apply 里 owners 对齐）
+    apply(slot);
+  }
+  async function pull(){
+    if (OFF || fetching) return;
+    fetching = true;
+    try {
+      const got = [], before0 = { v: null };
+      for (let page = 0; page < MAXPOOL / PAGE; page++){
+        const u = API + '/submissions?limit=' + PAGE + '&kind=image' +
+                  (before0.v ? '&before=' + before0.v : '') + '&_=' + Date.now();
+        const r = await fetch(u, { headers: { accept: 'application/json' }, cache: 'no-store' });
+        if (!r.ok) break;
+        const j = await r.json();
+        const rows = (j && j.data) || [];
+        for (const row of rows){
+          const img = row && row.image; if (!img || !img.url) continue;
+          got.push({ key: 'sub:' + row.id, id: row.id, src: img.url,
+                     date: (row.created_at || '').slice(0, 10), caption: '',
+                     ts: Date.parse(row.created_at || '') || 0 });
+        }
+        const next = j && j.meta && j.meta.next_before;
+        if (!next || rows.length < PAGE) break;
+        before0.v = next;
+      }
+      const now = Date.now();
+      pool = got.map(it => Object.assign(it, { fresh: (now - it.ts) < PERIOD_MS }));
+      /* 池子换了一批就重排；周期换了也重排（哈希里带 P，所以是"不定时"地换人）。 */
+      apply();
+    } catch (_){ /* 后端没起 / 跨源被挡 / Pages 上根本没有 /api：保持原样，一格都不换 */ }
+    finally { fetching = false; }
+  }
+  function tick(){
+    const P = nowPeriod();
+    if (P !== period){
+      period = P;
+      /* 周期一换，本机强插的格子交还给哈希去抢：刚传的那张若还被选中就继续站着，
+         否则被别人的图顶掉——这就是"不定时轮播"，也是被顶掉的照片能回来的原因。 */
+      pins = {};
+      apply();
+    }
+    pull();
+  }
+  function start(){
+    if (OFF || started || !PHOTO_LIST.length) return;
+    started = true;
+    period = nowPeriod();
+    for (let i = 0; i < PHOTO_LIST.length; i++) owners[i] = '';   // 每格现在站着的是"本地那张"= 无主
+    timer = setInterval(tick, POLL_MS);
+    pull();
+  }
+  /* WebGL 上下文丢了会重建整套照片记录（pushPhotos 又跑一次 setPhotos），那批 rec 是全新的、
+     内容全退回本地照片。若 owners 不改，apply() 会以为"已经换过了"而永远不再补——
+     表现就是"掉过一次显卡上下文之后，访客的图再也不出现了"。所以重推之后把归属清空重来。 */
+  function resync(){
+    if (OFF || !started) return;
+    /* owners 是普通对象、没有 length：按 PHOTO_LIST 的格数清，别写 owners.length（那样循环一次都不进） */
+    for (let i = 0; i < PHOTO_LIST.length; i++) owners[i] = '';
+    pins = {};
+    apply();
+  }
+  return { start, announce, resync,
+           get poolSize(){ return pool.length; }, get on(){ return !OFF; },
+           /* 仅供 headless 取证（verify_rota.py）：不接轮播的页面永远不会读这几个键。
+              tick=手动走一次"周期滚动 + 拉取"，plan=只算不改，owners=每格现在站着谁。 */
+           _t: { tick, plan, apply, owners: () => owners, period: () => period,
+                 setPool: (v) => { pool = v.slice(); pins = {}; },   // 取证换池子时连强插一起清掉
+                 setPeriod: (v) => { period = v; } } };
+
+})();
 
 /* 放大着的照片在屏幕上的框：绘制与命中**必须同一个口径**，否则点得着的地方画的是别的东西。
    宽度取屏幕的 0.78（封顶 330）；上一版乘 1.55 会胖到 446 > 390 屏宽，照片左右各被切掉一截。 */
@@ -2901,6 +3081,16 @@ requestAnimationFrame(loop);
          "已上墙 / 排队中 / 前面还有 N 条"的真实信息，前端编不出来。 */
       say(isImg ? '星星收到你的分享啦' : ((d && d.message) || '收到啦'), 'tone-ok');
       prog('已送出');
+      /* [轮播] 刚传的这张**不等周期**：回执里只有 id/location，图片地址要再取一次公开视图。
+         这一步失败不影响上传本身（图已经在库里），最晚下一次轮询它也会自己出现。 */
+      if (isImg && d && d.id){
+        fetch(API + '/submissions/' + d.id, { headers:{ accept:'application/json' }, cache:'no-store' })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((j) => { const im = j && j.data && j.data.image;
+                         if (im && im.url) ROTA.announce({ id: d.id, src: im.url,
+                           date: String((j.data.created_at || '')).slice(0, 10) }); })
+          .catch(() => {});
+      }
       /* 两档都停 2.5 秒（先只给了图片档，同日末他"聊天的也要保持停止 2.5 秒，跟图片一样"）。
          收窗那一下由 okTimer 记着句柄，期间换屏/重送都会 clearOk() 掉，不会抹掉新屏。 */
       okTimer = setTimeout(() => { okTimer = 0; close(); wipe(); prog('送出'); }, 2500);
