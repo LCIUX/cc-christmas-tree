@@ -88,19 +88,25 @@ body{
    一开始只喂菜单那两行字；2026-12-11 菜单只剩图标，文案搬进点进去那一屏，跟着用在
    标题 / 送出 / 框内提示 三处；同日末他再加一句"输入的文本的字体也要采用跟「写一段祝福」一样的字体"，
    于是**写入框 #u-body 也算一处**——这就把子集问题逼出来了：原来 343 码位只覆盖"页面自己会写的字"，
-   用户随手打的字大多不在里面（会一个字楷体一个字黑体）。所以重裁成
-   **1812 码位 / 579KB**（`outputs/subset_kai_common.py`，NCHARS 可复跑）：
-   知乎 6 亿字语料字频表的前 1500 常用字（累计覆盖 96.04%）+ 原 343 码位 + 站内全部文案 + ASCII + 标点。
-   代价要说清：按单字 96% 覆盖算，一句 20 字的祝福"整句都不掉字"的概率约 44%——他要是嫌零星掉字，
-   把 NCHARS 改成 2500（覆盖 99.12%，整句概率约 84%，文件 880KB）重裁即可，页面代码一个字不用动。
+   用户随手打的字大多不在里面（会一个字楷体一个字黑体）。先扩到 1812 码位 / 579KB（常用前 1500），
+   **同日末用户一句"把字体全量下载吧"，现在不分发了、直接放整份**：
+   **7017 码位 / 2.43MB**（源件 4.93MB TTF 整份转 woff2，没有再裁；`glyf` 占源件 98.1%，
+   所以没有 GSUB/GPOS 之类的表可以再砍，砍不动）。整份的意义是量到的：**GB2312 国标简体 6763 字
+   100% 覆盖**（1812 子集只有 25.02%），也就是留言里会出现的简体字基本不会掉字了。
+   仍然要告诉他两个边界：汉字区 U+4E00–9FFF 共 20992 码位，这支收了 6763 个（32.2%），
+   **繁体与人名罕用字仍然缺**（实测缺 龍鳳雲飛紅艷輝軍軒偉傑穎玥囍強濤貞靜麗陽鋒……），
+   缺的那些字会掉回系统字体（`-apple-system,"PingFang SC","Microsoft YaHei"`），一个词里半楷半黑；
+   要连繁体都吃下得换家族（思源宋体那类 20MB+），不是把这支再裁大点能解决的。
    这个家族不在 Google Fonts 上，字源是 jsDelivr 的 cn-fontsource 分包（67 个 unicode-range 切片）
-   pyftmerge 合并出来的 5.1MB 原件（只在本地 tools/_raw/，不入库）。许可见 FONTS-NOTICE.md。
-   URL 上那个 `?v=` 是**必须升的缓存号**：换字体不换号，老访客会继续用缓存里那份 343 码位的，
+   pyftmerge 合并出来的原件（只在本地 tools/_raw/，不入库）。许可见 FONTS-NOTICE.md。
+   URL 上那个 `?v=` 是**必须升的缓存号**：换字体不换号，老访客会继续用缓存里那份旧的，
    表现正好是"他打的字还是黑体"，从外面根本看不出来是缓存。
-   font-display 从 block 改成 **swap**：文件从 87KB 变 579KB，block 的不可见期在手机网上会被看见
-   （弹窗打开后标题/送出先空着），swap 是"先用系统字体顶上、楷体到了再换"——
-   逐字进场只演 opacity/transform，换脸不跳位。 */
-@font-face{font-family:"XMasKai";src:url("assets/fonts/xmas-kai.woff2?v=20261211") format("woff2");font-weight:400;font-display:swap}
+   font-display 用 **swap**（不写 block）：2.43MB 在手机网上不可见期会真的被看见。
+   好消息是**这 2.43MB 不在首屏**——`@font-face` 是"渲染到才下载"，用它的四处（弹窗标题 / 送出 /
+   提示 / 写入框）都在 `display:none` 的 `#uform` 里，所以只有点开上传弹窗那一下才开始取，
+   看树的人一个字节都不多下载。代价是第一次点开弹窗会先看到系统字体、楷体到了再换脸
+   （逐字进场只演 opacity/transform，换脸不跳位），第二次起走缓存。 */
+@font-face{font-family:"XMasKai";src:url("assets/fonts/xmas-kai.woff2?v=20261211b") format("woff2");font-weight:400;font-display:swap}
 .flower{font-family:"XMasFlower",cursive}
 
 /* 两张画布：#gl 是 WebGL2（树、星云、照片、散字全在里面），#sky 只剩一件活——
@@ -2895,10 +2901,9 @@ requestAnimationFrame(loop);
          "已上墙 / 排队中 / 前面还有 N 条"的真实信息，前端编不出来。 */
       say(isImg ? '星星收到你的分享啦' : ((d && d.message) || '收到啦'), 'tone-ok');
       prog('已送出');
-      /* 图片档停 2.5 秒（他："停 2.5 秒再关"），文字档保持原来的 1.2 秒——
-         文字档那句他这轮没提，不顺手改；要一致就把三元的后半也换成 2500。 */
-      okTimer = setTimeout(() => { okTimer = 0; close(); wipe(); prog('送出'); },
-                           isImg ? 2500 : 1200);
+      /* 两档都停 2.5 秒（先只给了图片档，同日末他"聊天的也要保持停止 2.5 秒，跟图片一样"）。
+         收窗那一下由 okTimer 记着句柄，期间换屏/重送都会 clearOk() 掉，不会抹掉新屏。 */
+      okTimer = setTimeout(() => { okTimer = 0; close(); wipe(); prog('送出'); }, 2500);
     } catch(err){
       bad(err && err.message ? err.message : '传失败了'); prog('送出');
     } finally {
