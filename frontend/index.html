@@ -48,6 +48,25 @@ html.kb:not(.rotl) body,
 html.kb:not(.rotl) #gl,
 html.kb:not(.rotl) #sky,
 html.kb:not(.rotl) #wall{height:var(--kbh,100%)}
+/* [2026-12-11 第二次修] 光顶高度还不够：**CSS 里的视口单位也跟着缩**。
+   画布冻住了、`13vh`/`100dvh` 却没冻，于是排版动而画面不动 —— 那一下就是他说的"震荡"。
+   下面几条把键盘期间会看见的那几处换成按 `--kbh` 折算（`.13 × 整屏高` 与 `13vh` 在弹起前
+   那一帧是同一个数，所以钉住的正是"键盘没弹时"的位置）。默认值 `var(--kbh,100vh)` 写的是
+   原来的 vh，万一 `--kbh` 没写上就退回旧行为，不会算出 NaN。桌面没有 .kb 类，一字不受影响。 */
+html.kb:not(.rotl){overflow:hidden;overflow:clip}
+html.kb:not(.rotl) body{overflow:hidden;overflow:clip}
+/* 只覆盖 .kb 这一档，键盘退了这些规则整条失效、照旧走 vh —— 不用 `--kbh` 常驻去改默认值，
+   否则一次过期读数就能把位置永久钉错。选择器 `html.kb:not(.rotl) #id` 的权重高于媒体查询里
+   的裸 `#id`，所以放在一处就够，不必跟在三条原规则后面各写一遍。 */
+html.kb:not(.rotl) #corner{top:max(calc(var(--sa-t) + 8px), calc(var(--kbh, 100vh) * .13))}
+html.kb:not(.rotl) #upanel{max-height:calc(var(--kbh, 100dvh) - 92px)}
+html.kb:not(.rotl) #u-shot img{max-height:min(calc(var(--kbh, 100vh) * .58), 320px)}
+@media (orientation:portrait){
+  html.kb:not(.rotl) #corner{top:max(calc(var(--sa-t) + 54px), calc(var(--kbh, 100vh) * .12))}
+}
+@media (orientation:landscape) and (max-height:520px){
+  html.kb:not(.rotl) #corner{top:max(calc(var(--sa-t) + 6px), calc(var(--kbh, 100vh) * .10))}
+}
 body{
   background:var(--bg); color:var(--ink);
   font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
@@ -403,12 +422,19 @@ html.touch #dock .dsep,html.touch #umenu .dsep{display:block}
 /* 写字的地方透明地躺在玻璃上——边框、圆角、内发光全是 .glass/.grim 的，
    所以这里一个 border 都不写，也就没有"聚焦变黄边"这回事。 */
 #u-body{
-  display:block;width:100%;min-height:106px;border:0;outline:none;background:transparent;
+  display:block;width:100%;min-height:106px;height:108px;border:0;outline:none;background:transparent;
   color:#fff;font:inherit;font-size:14px;line-height:1.55;resize:none;overscroll-behavior:contain;
   user-select:text;-webkit-user-select:text;touch-action:auto;padding:0;margin:0;
   scrollbar-width:none;-ms-overflow-style:none
 }
 #u-body::placeholder{color:rgba(244,241,232,.34)}
+/* [2026-12-11] 触屏上把字号提到 **16px**：iOS/微信在聚焦「字号小于 16px 的可编辑控件」时会
+   **缩放整个页面**去放大输入框（maximum-scale=1 也拦不住它），那一下缩放+回弹就是他看到的
+   震荡之一。16px 是这个自动放大的门槛，越线就不放大。只压 html.touch，桌面仍是 14px。
+   代价本来会有 15.6px：textarea 带着 `rows="5"`，**框高原本是被字号撑出来的**
+   （5 × 14px × 1.55 = 108.44），改 16px 就变 124 → 面板 237 → 253。所以顺手把高度钉成
+   `height:108px`（见上一条 #u-body），框高与字号解耦，面板回到他核过的 237。 */
+html.touch #u-body{font-size:16px}
 #u-body::-webkit-scrollbar{display:none;width:0;height:0}
 /* 提示住在**用户要打字的那个位置**——玻璃框里的第一行，光标落点正上方，读起来像 placeholder。
    它是文档流里的一行（不是 absolute）：空着时 display:none 一点都不占地方，
@@ -847,12 +873,23 @@ function resize(force){
         等真的判定成立时画面已经跳过了——这就是他"还是有"的原因。
      C) `html.kb` 期间用 JS 记下的完整高度 `--kbh` 把 `body/#gl/#sky/#wall` 顶回原高，
         多出来的一段被键盘自己盖住；A 不管用的老 webview 靠这条兜住。
-   判定仍写得保守：只在触屏上、焦点必须在 textarea/文本 input（file 与按钮不算）、
-   宽度一变就当作转屏强制重算（不是键盘）。键盘退去（focusout 延后 160ms 再判）
-   → 解冻并主动补跑一次 `resize()`。这不是"自动降档"（那条他反对过）：
-   画面内容一个都没减，只是不在键盘期间重算尺寸。取证：DevTools 里看 `html.kb` 与 `--kbh`。
+   判定仍写得保守：只在触屏上、焦点必须在 textarea/文本 input（file 与按钮不算）。
+   **第二版（同日，用户："页面还是会震荡一下才恢复原状"）修的是判定自己造成的两次抖**：
+     D) 「宽度一变就当转屏」太敏感。键盘动画期间视口读数会抖 1px（自动放大、工具栏、
+        滚动条都会），一次抖动就 `resize(true)` 把整幅场景按"矮了 300px"重排，还把 `kbH`
+        一起写成矮值 → 画面跳一下、要等键盘收起才回得来。现在"转屏"必须**方向断点真翻了
+        并且宽度换了一个量级**（>60px），只满足一条都不算。
+     E) 解冻太早。focusout 一到就 `resize()`，而那时键盘还在往下滑，每一个过渡高度都重排
+        一次 → 收起方向同样抖。现在"焦点已离开但视口还没回到满高"= **继续冻着**
+        （1200ms 防呆上限，免得某些机型读数卡在矮值上把页面永久冻死），
+        回到 `kbH±2` 才解冻，且只补算那一次。
+   再加上 CSS 侧那批 `vh`/`dvh` 也按 `--kbh` 钉住（见上面 `html.kb` 那一段），以及
+   `overflow:clip` 让文档变成**不可滚**的容器——浏览器为露光标去滚一下、我们再把它拽回 0，
+   那一滚一回本身就是一种震荡，从根上取消比事后抹平更好。
+   这不是"自动降档"（那条他反对过）：画面内容一个都没减，只是不在键盘期间重算尺寸。
+   取证：DevTools 里看 `html.kb` 与 `--kbh`；逐帧脚本 `outputs/verify_shake.py`。
    =========================================================================== */
-let kbH = 0, kbW = 0;
+let kbH = 0, kbW = 0, kbLand = null, kbHold = 0;
 function kbEditable(){
   const a = document.activeElement;
   if (!a) return false;
@@ -860,23 +897,43 @@ function kbEditable(){
   if (a.tagName !== 'INPUT') return false;
   return !/^(file|button|checkbox|radio|submit|image|hidden|range|color)$/i.test(a.type || 'text');
 }
-function kbClamp(){ if (KB && window.scrollY) window.scrollTo(0, 0); }   // 顶回去的那点滚动抹平
+/* 顶回去的那点滚动抹平。overflow:clip 之后正常机型已经滚不动了，这条是给老 webview 的保险。 */
+function kbClamp(){
+  if (!KB) return;
+  const se = document.scrollingElement || document.documentElement;
+  if (window.scrollY || window.scrollX) window.scrollTo(0, 0);
+  if (se && (se.scrollTop || se.scrollLeft)){ se.scrollTop = 0; se.scrollLeft = 0; }
+}
 function kbCheck(){
   if (!(matchMedia && matchMedia('(pointer:coarse)').matches)) return;   // 桌面完全不介入
   const h = rawVH(), w = rawVW();
-  const turned = !kbW || w !== kbW;                  // 宽度变了 = 转屏，不是键盘
-  if (turned){ kbW = w; kbH = h; }
-  else if (!KB && h > kbH) kbH = h;                  // 没键盘时才跟着更高的读数走
-  const want = kbEditable();                         // ← 聚焦即冻结（B 条的关键）
+  const land = !!(matchMedia && matchMedia('(orientation:landscape)').matches);
+  const first = !kbW;
+  const turned = !first && land !== kbLand && Math.abs(w - kbW) > 60;   // D) 两条都满足才算转屏
+  if (first){ kbW = w; kbH = h; }                    // 第一次只是记账，不算"转了"
+  else if (!KB){ kbW = w; if (h > kbH) kbH = h; }     // 键盘期间一个读数都不许改基线
+  let want = kbEditable();                           // ← 聚焦即冻结（B 条）
+  if (KB && !want && h < kbH - 2){                   // E) 粘住收起动画
+    if (!kbHold) kbHold = Date.now();
+    if (Date.now() - kbHold < 1200) want = true;
+  }
+  if (KB && turned){                                 // 键盘期间真转屏：以真实尺寸重来一次
+    KB = false; kbHold = 0; kbW = w; kbH = h; kbLand = land;
+    document.documentElement.classList.remove('kb');
+    document.documentElement.style.removeProperty('--kbh');
+    resize(true);
+    return;
+  }
+  kbLand = land;
   if (want !== KB){
     KB = want;
     const root = document.documentElement;
     root.classList.toggle('kb', KB);
     if (KB){ kbH = Math.max(kbH, h); root.style.setProperty('--kbh', kbH + 'px'); }
-    else resize();                                   // 键盘退了，按真实尺寸补算一次
+    else { kbHold = 0; root.style.removeProperty('--kbh'); resize(); }
     return;
   }
-  if (KB && turned) resize(true);                    // 键盘期间真转屏了也得重算
+  if (KB) kbClamp();
 }
 addEventListener('focusin', kbCheck);
 addEventListener('focusout', () => setTimeout(kbCheck, 160));  // 等键盘开始收起再判，免得早跑一步又冻住
