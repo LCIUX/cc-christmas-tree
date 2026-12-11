@@ -363,7 +363,21 @@ html.touch #dock .dsep,html.touch #umenu .dsep{display:block}
    所以这里恢复 11，真正的抬法在 `.ubox{margin-bottom}` 那一条（10 → 3）。 */
 #uform{display:none;padding:9px 11px 11px}
 #uform.on{display:block}
-.uhead{display:flex;align-items:center;gap:8px;padding:4px 6px 8px;color:#fff}
+/* [2026-12-11 末] 标题**居中**（用户："「写一段祝福」和「分享一张照片」这两段文本要居中"）。
+   第一版是"右边补一根和返回键等宽的假栏（`::after{flex:0 0 28px}`）+ 标题 flex:1 text-align:center"，
+   文字档 5 字量到 off=0，但**图片档 6 字（分享一张照片）比中间那格还宽**，flex 项缩不下去
+   （`white-space:nowrap`）就把假栏往右顶，实测 off=3.2 —— 假栏这套只在"标题不超过可用宽"时成立。
+   所以改成**三列对称网格**：`28px minmax(0,1fr) 28px`，中线的两边分别是返回键和一根等宽的占位格，
+   列间距同一个 `column-gap:8px` → 中间那格自己就以面板中线对称；
+   **那个 `minmax(0,…)` 是必须的**：光写 `1fr` 时网格轨道的下限是内容的 min-content，
+   6 个字的「分享一张照片」比 94px 的中间格还宽，轨道会被字撑大、整组往右溢，实测仍偏 3.2px；
+   写上 `minmax(0,1fr)` 格子才固定 94，字比格子宽时 `text-align:center` 的单行 nowrap
+   会**左右对称地溢出**，中线不偏。返回键还是贴左，只是字跑到中间。
+   不用 `position:absolute + translateX(-50%)`：那会让标题脱离文档流，`.uhead` 的高就没人撑了
+   （现在 40 = 4 + 28 + 8 是标题行自己占出来的）。 */
+.uhead{display:grid;grid-template-columns:28px minmax(0,1fr) 28px;align-items:center;column-gap:8px;
+  padding:4px 6px 8px;color:#fff}
+.uhead::after{content:''}
 /* 表单屏的三处文案（标题 / 送出 / 框内提示）用东方大楷 XMasKai——就是原来菜单那两行字
    选定的那支，用户 2026-12-11 让它跟着文案一起搬进来。
    字重一律写 400：这支字体只有一档，写 600 会让浏览器**合成假粗**，毛笔边锋糊成一团。
@@ -375,7 +389,7 @@ html.touch #dock .dsep,html.touch #umenu .dsep{display:block}
   font-weight:400}
 /* SplitText 拆出来的每个字。inline-block 是必须的：inline 元素不可变换，transform 会没反应。 */
 #u-title .sc{display:inline-block;will-change:transform,opacity}
-.uhead b{font-size:16px;letter-spacing:.045em;white-space:nowrap}
+.uhead b{font-size:16px;letter-spacing:.045em;white-space:nowrap;text-align:center}
 /* 返回键：**底下那层灰蒙版整块删掉**（用户："不要按钮底下那层灰色的蒙版"）——
    没有底，就没有什么可圆、可填的，所以 background / border-radius / font-size / line-height
    一起清掉，只剩一个裸图标，颜色跟着 .uhead 的 currentColor 走（与标题同白）。
@@ -2649,10 +2663,13 @@ requestAnimationFrame(loop);
   upl.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); isOpen() ? close() : open(); }
   });
-  /* 点外面收起来。用捕获阶段 + closest 判归属：弹窗里的点击（包括 textarea）不该算"外面" */
-  document.addEventListener('pointerdown', (e) => {
-    if (isOpen() && !(e.target && e.target.closest && e.target.closest('#topbar'))) close();
-  }, true);
+  /* [2026-12-11 末] **不再"点外面就收起"**（用户："点击屏幕上面板外的区域时，不要自动关闭这个
+     面板，要保留，直到用户再次点击飞机那个按钮才关闭"）。原来这里是一个捕获阶段的
+     document pointerdown：`isOpen() && !e.target.closest('#topbar')` 就 close()。
+     整条删掉，于是关闭只剩三条路：再点飞机键（toggle）、按 Esc（键盘用户的退路，屏幕上
+     点不到东西也能关，不影响他要的"点画面不关"）、以及送出成功后由上传流程自己收。
+     副作用要说清：面板开着时点树/点照片，底下那层照常响应——**弹窗不再挡事**，
+     这正是他要的（写着写着想看图），但也意味着不会再有"点一下别处就当关掉"的习惯动作。 */
   addEventListener('keydown', (e) => { if (e.key === 'Escape' && isOpen()) close(); });
 
   /* ---- 两个选项 ---- */
