@@ -484,7 +484,11 @@ html.touch #dock .dsep,html.touch #umenu .dsep{display:block}
    它是送出键上面唯一的空隙（`.ufoot` 自己只有 2px 上内缩），砍这里等于整行往上走 7px，
    面板同时矮 7（244 → 237），下方留白原封不动 → 看着就是"抬起来了"。
    （对比：改 `#uform` 的下内缩只会把面板底边拽到字脚下，反而显得更沉——我第一趟就是这么错的。） */
-.ubox{position:relative;margin:0 2px 3px;padding:12px}
+/* [2026-12-11 末] `min-height:74px` 是"提示改成绝对定位"带出来的必须补的一条：
+   提示以前在文档流里，等于给这一格兜了个底；改成盖上去之后，**图片档出错那一下**（选了个非图片文件：
+   textarea 不显示、没有预览图、提示出流）这一格会塌成 0 高，实测面板从 179 掉到 105。
+   74 = 12 + 50 + 12 = 0 + 74 + 0，与两屏正常态同一个数，`box-sizing:border-box` 已在 `*` 里全局开着。 */
+.ubox{position:relative;min-height:74px;margin:0 2px 3px;padding:12px}
 /* 写字的地方透明地躺在玻璃上——边框、圆角、内发光全是 .glass/.grim 的，
    所以这里一个 border 都不写，也就没有"聚焦变黄边"这回事。
    [2026-12-11 末] 高度钉成 **50**（一路是 108 → 72 → 50）：他"这个面板不用这么大"选只缩高度，
@@ -514,18 +518,29 @@ html.touch #dock .dsep,html.touch #umenu .dsep{display:block}
    ——同日末他把高度收到 72，面板 201，那条钉法仍然有效（`height` 现在写的是 72）。 */
 html.touch #u-body{font-size:16px}
 #u-body::-webkit-scrollbar{display:none;width:0;height:0}
-/* 提示住在**用户要打字的那个位置**——玻璃框里的第一行，光标落点正上方，读起来像 placeholder。
-   它是文档流里的一行（不是 absolute）：空着时 display:none 一点都不占地方，
-   有字时自然把正文往下顶一行——这样"提示浮在框里"时那种"下面凭空多一块空白"就不会出现。 */
-/* [2026-12-11 末] 提示统一走粉（用户："把提示的字的颜色改成粉色的"）。
-   默认与 tone-bad 分两档深一度，是为了"随便一句提示"和"这不行"仍看得出来区别；
-   **tone-ok（已送出）仍是 --gold**——成功那一下是页面唯一的金色反馈，跟着改粉就没轻重了。
-   要是他要"连成功也粉"，只改下面第三行。 */
-#u-note{margin:0 0 7px;font-size:14px;line-height:1.5;letter-spacing:.03em;color:var(--rose);
+/* 提示住在**用户要打字的那个位置**——玻璃框里的第一行，光标落点正上方，读起来像 placeholder。 */
+/* [2026-12-11 末] 改成**绝对定位盖住写入区**（用户："出现提示时不要把面板往下顶"，
+   给的方案是"提示直接盖住写入区，打字即恢复"）。原来它在文档流里：`.ubox` 只有 74px，
+   而"两行正文 50 + 两行提示 49"= 99px 装不下，于是提示一来面板 179 → 228（三行 249）——
+   那 49px 就是被他看见的"往下顶"。现在：
+   ① 提示钉在 `.ubox` 的 content 区（`top/left/right:12px`，正好压在 textarea 那 50px 上），
+      `max-height:50px` + 藏滚动条 → **面板一寸不涨**，三行的长提示在提示里自己滚；
+   ② 有提示时给 `#uform` 挂 `hasnote`，把正文的 `color/caret-color` 转透明——
+      用 `visibility:hidden` 会把 textarea **一起变成不可聚焦**（"打字即恢复"当场失效），
+      `color:transparent` 只藏字不藏焦点；`input` 事件里原有那句 `if (note.textContent) say('')`
+      就是"一敲键盘提示让位"的那条路，没动过；
+   ③ 提示不能挡住手指：`pointer-events:none` 保留，点击照样落到 textarea 上。
+   颜色全粉（他那句"已经挂到墙上啦"就是 tone-ok）：ok 用浅一档 `--rose`，报错用深一档 `--rose-bad`，
+   `--gold` 从这一屏退出（金色留给树和散字）。要退回成功=金，只改倒数第一行。 */
+#u-note{position:absolute;left:12px;right:12px;top:12px;z-index:2;margin:0;max-height:50px;
+  overflow-y:auto;overscroll-behavior:contain;touch-action:auto;scrollbar-width:none;
+  -ms-overflow-style:none;font-size:14px;line-height:1.5;letter-spacing:.03em;color:var(--rose);
   text-shadow:0 1px 2px rgba(0,0,0,.8);pointer-events:none}
+#u-note::-webkit-scrollbar{display:none;width:0;height:0}
 #u-note:empty{display:none}
+#uform.hasnote #u-body{color:transparent;caret-color:transparent}
 #u-note.tone-bad{color:var(--rose-bad)}
-#u-note.tone-ok{color:var(--gold)}
+#u-note.tone-ok{color:var(--rose)}
 /* [2026-12-11 末] 右内缩 6 → **0**：送出的位置由「`#uform` 的 11 + 这条 + `.usend` 的右内宽」
    三段加出来，旧值合计 11+6+22 = **39px**（字右缘到面板右缘）。他"往右移动一点"，
    要的是 27，所以这条让 6，剩下的 11 是外壳内缩（与标题行、写入区同一竖线），不再让。 */
@@ -2672,6 +2687,9 @@ requestAnimationFrame(loop);
     if (kind === 'image' && msg) dropShot();
     note.textContent = msg || '';
     note.className = tone || '';                    // :empty 自己负责"没话就消失"
+    /* 有话说 = 提示盖住写入区（见 CSS 里 #u-note 那段）。挂在这**唯一一处**出口，
+       所以 bad()/prog()/close()/input 清提示这些路径全都自动跟着摘。 */
+    form.classList.toggle('hasnote', !!note.textContent);
     if (window.glassSync) window.glassSync(panel);    // 框的高度变了会带动**弹窗外壳**变高，位移图跟着重算
   };
   const bad = (msg) => { say(msg, 'tone-bad'); };
@@ -2844,7 +2862,7 @@ requestAnimationFrame(loop);
     if (busy) return;
     let path, data, json = false;
     if (kind === 'image'){
-      if (!picked) { bad('先选一张图'); return; }
+      if (!picked) { bad('选一张照片分享下吧'); return; }
       const fd = new FormData();
       fd.append('image', picked, picked.name || 'photo.jpg');
       path = '/uploads'; data = fd;
