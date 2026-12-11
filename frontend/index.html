@@ -2668,6 +2668,12 @@ requestAnimationFrame(loop);
      再传进 SplitText.reveal 直接把 open() 抛死。 */
 
   let kind = null, picked = null, busy = false, limits = null, shotUrl = '';
+  /* 送成功之后"提示停一会儿再自动收窗"那个定时器。存成句柄是为了**能被撤销**：
+     busy 在 finally 里就复位了，所以这几秒里人是能动的（按返回、点飞机、再点一次送出），
+     旧的定时器等点还会照着走到 close()/wipe()——那一下会把新屏上的字/刚选的图抹掉。
+     停 2.5 秒之后这个窗口比原来的 1.2 秒长一倍多，不记句柄不行。 */
+  let okTimer = 0;
+  const clearOk = () => { if (okTimer){ clearTimeout(okTimer); okTimer = 0; } };
   bodyEl.addEventListener('input', () => { if (note.textContent) say(''); });   // 手一动，提示就让位给字
 
   /* 只有一处可以说话：写入框里那一格 #u-note。它带 role=status，读屏也会念。
@@ -2683,7 +2689,11 @@ requestAnimationFrame(loop);
     shotImg.removeAttribute('src'); shot.classList.remove('on');
   }
   const say = (msg, tone) => {
-    if (kind === 'image' && !(tone === 'tone-bad' && msg)) msg = '';
+    /* 图片档那一格本来住着预览图，普通提示（"正在传……"这种）压上去只会挡图 → 吞掉。
+       两类例外：**报错**（图都没送出去，留着没意义，撤图换字）和**送成功的回执**
+       （2026-12-11 末他"图片上传完之后，跟聊天一样有一个提示……字面改成：星星收到你的分享啦"，
+         选项里挑的是"撤掉预览，只留提示"）。这两类都会走下一行的 dropShot，字独占那一格。 */
+    if (kind === 'image' && msg && tone !== 'tone-bad' && tone !== 'tone-ok') msg = '';
     if (kind === 'image' && msg) dropShot();
     note.textContent = msg || '';
     note.className = tone || '';                    // :empty 自己负责"没话就消失"
@@ -2728,10 +2738,11 @@ requestAnimationFrame(loop);
   /* 面板宽度两态：菜单是 88 的胶囊，点进去要 200 才塞得下写入区。挂摘只写在这一处，
      于是 open()/close()/u-back 这些回菜单的路径自动跟着回落到 101。
      宽度一变 → ResizeObserver → sync() 按新的 w×h×r 重建位移图，材质不会失配。 */
-  function showMenu(){ form.classList.remove('on'); menu.style.display = ''; panel.classList.remove('wide'); }
+  function showMenu(){ clearOk(); form.classList.remove('on'); menu.style.display = ''; panel.classList.remove('wide'); }
   function showForm(k){
     /* fresh = 这一次是"从菜单走进来"。逐字进场只在走进来时演，
        报错之类的重复调用（已经在这一屏里再 showForm 一次）不重演，不然字会跳。 */
+    clearOk();                      // 人已经换屏了，上一条"送成功→稍后收窗"的定时器等点别再执行
     const fresh = !form.classList.contains('on');
     kind = k;
     menu.style.display = 'none'; form.classList.add('on'); panel.classList.add('wide');
@@ -2860,6 +2871,8 @@ requestAnimationFrame(loop);
 
   async function doSend(){
     if (busy) return;
+    clearOk();                                        // 再送一次 = 上一条"稍后收窗"作废
+    const isImg = (kind === 'image');
     let path, data, json = false;
     if (kind === 'image'){
       if (!picked) { bad('选一张照片分享下吧'); return; }
@@ -2876,9 +2889,16 @@ requestAnimationFrame(loop);
       const j = await sendReq(path, data, json);
       prog('97%');
       const d = j && j.data;
-      say((d && d.message) || '收到啦', 'tone-ok');
+      /* 图片档这句是他给的固定文案（2026-12-11 末："提示为：星星收到你的分享啦"），
+         不走后端回执；代价写进 README：先审后发开着时，图片档看不到"还要有人点一下"那句
+         （这句只说"收到"，两种情况下都不算假话）。文字档仍然用后端那句，因为它带着
+         "已上墙 / 排队中 / 前面还有 N 条"的真实信息，前端编不出来。 */
+      say(isImg ? '星星收到你的分享啦' : ((d && d.message) || '收到啦'), 'tone-ok');
       prog('已送出');
-      setTimeout(() => { close(); wipe(); prog('送出'); }, 1200);
+      /* 图片档停 2.5 秒（他："停 2.5 秒再关"），文字档保持原来的 1.2 秒——
+         文字档那句他这轮没提，不顺手改；要一致就把三元的后半也换成 2500。 */
+      okTimer = setTimeout(() => { okTimer = 0; close(); wipe(); prog('送出'); },
+                           isImg ? 2500 : 1200);
     } catch(err){
       bad(err && err.message ? err.message : '传失败了'); prog('送出');
     } finally {

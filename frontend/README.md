@@ -241,7 +241,39 @@ JS 引用）全查不到、已删的类名与 svg 文件名查不到、12 条 pa
 提示整块落在 `.ubox` 内、3 行提示能内滚、`color:transparent` 而非 `visibility:hidden`（聚焦得回来）、
 打字后提示消失且文字恢复可见、新文案已生效、`tone-ok` 实测 `rgb(247,182,204)`、零溢出、零 pageerror；
 对照图 `提示不顶面板.png`（我这边的取证目录，不在仓库里；同一屏：无提示 / 一行提示 / 三行提示，面板都是 179）。
-旧脚本 `verify_note.py`（量"提示行多占几像素"）随这次改造**删掉**，别按名字去找。
+旧脚本 `verify_note.py`（量"提示多占几像素"）随这次改造**删掉**，别按名字去找。
+
+**图片传完之后有一句「星星收到你的分享啦」**（同日最末，用户："图片上传完之后，跟聊天一样有一个提示"，
+追问后定的三件事：字面 = `星星收到你的分享啦`／预览**撤掉**只留提示／**停 2.5 秒**再收窗）：
+
+- 他看不到这句的根因在 `say()` 第一行，不在文案：`if (kind === 'image' && !(tone === 'tone-bad' && msg)) msg = '';`
+  ——图片档把**所有**提示都吞了，只有报错放行，所以送成功的 `tone-ok` 那句从来没显示过。
+  现在放行两类：`tone-bad` 与 `tone-ok`（`msg` 为空仍然照空，`say('')` 的清除路径不受影响），
+  普通状态句（"正在传……"）继续只回显在按钮上，别在预览还挂着的时候压一层字。
+- 文案在 `doSend()` 里按档分：图片档 = 前端写死的这句，文字档 = 后端回执
+  （`已经挂到墙上啦` / `已经收到，等点一下就上墙` / 排队人数那句——这些带真实信息，前端编不出来）。
+  **代价**：先审后发开着时，图片档看不到"还要有人点一下"那层意思（这句只说"收到"，两种情况下都不算假话）。
+  要退回"图片档也吃后端回执"，只改 `doSend()` 里那个 `isImg ?` 三元。
+- 等时 `isImg ? 2500 : 1200`。文字档那 1.2 秒**这轮没动**（他没说），要一致就把后半也换成 2500。
+- **2.5 秒逼出一条真 bug**：`busy` 在 `finally` 里就复位了，收窗靠的是裸 `setTimeout`，
+  这期间人按返回、点飞机、再点一次送出，等点到了照样执行 `close(); wipe()`——
+  **会把新屏上刚打的字抹掉、把刚打开的弹窗关掉**。所以定时器存成 `okTimer`，
+  `showMenu()` / `showForm()` / `doSend()` 三处 `clearOk()`（`say()` 只有 `doSend` 一处出口，挂在这三处够）。
+  以前 1.2 秒也理论上有这个洞，只是窗口短到没人撞上。
+- 取证 `outputs/verify_sendok.py` 14 项 + 对照图 `图片传完的提示.png`（`outputs/shoot_sendok.py`）。
+  假后端就开在那台静态服务器上（`do_POST` 睡 1 秒），**不用 `page.route`**：
+  同步版 Playwright 的 route 回调和 `wait_for_timeout` 在同一个事件循环里，回调里 `time.sleep`
+  会把循环卡住，整条时间轴被工具自己扭掉（"途中"帧量成了成功帧、1.5 秒帧量成收窗后）。
+  停留时长一律按页面自己的 `performance.now()` 量差值（实测图片档 2473ms、文字档 1236ms），
+  不按"我等了几个 wait_for_timeout"——沙箱一次全页截图要 2.2~3.4 秒，比 2.5 秒的停留还长。
+- **两个假 FAIL 都是脚本过期，不是页面回归**（都记下来免得下次照抄）：
+  `verify_kai_body.py` 桌面档量到面板 168.3 = **@font-face 是渲染到才下载**，
+  那一步在 `#uform` 还没 `.on`（`.uhead` 是 `display:none`）时就去量，量的是回退字族的行盒；
+  改成"打开表单之后 `wait_for_function(document.fonts.check('16px XMasKai', 整句))`"就回 179。
+  注意 `check()` 不传 text 时只测 `"."`，而子集里没有这个码位 → 永远 false。
+  同一个脚本里那条"成功仍是金色"也随上一轮 `tone-ok → --rose` 作废，判据已改成两档都是粉。
+  另一个是**并行跑回归**闹的：四套一起跑时 swiftshader 被抢满，`verify_plane2` 的透明度采样晚了一拍
+  （报 2 FAIL），单跑 7/7。跨页面的时序类断言要串行跑。
 
 **弹窗里面不再叠第二层、第三层玻璃**（2026-12-11 末，用户："这个聊天输入框不要再叠一层这个也太玻璃了，
 完全留白就好"、"送出按钮也是，不要叠一层也太玻璃了，有文本按钮就好"、"照片的也是"）：
@@ -319,7 +351,8 @@ JS 引用）全查不到、已删的类名与 svg 文件名查不到、12 条 pa
 "hover 后 computed background 透明"）+ `outputs/verify_intro.py`（进场演过再落定）
 + `outputs/verify_photo.py`（相机那一条端到端）+ `outputs/verify_kb.py`（键盘冻结 13 项 + 送出键抬位）
 + `outputs/verify_h179.py`（两屏等高 179 与三种图片比例）+ `outputs/verify_nodesc.py`（删除按钮确已撤干净）
-+ `outputs/verify_note_fixed.py`（提示盖住写入区：0/1/2/3 行两屏都恒 179）。旧的 `verify_note.py`
++ `outputs/verify_note_fixed.py`（提示盖住写入区：0/1/2/3 行两屏都恒 179）
++ `outputs/verify_sendok.py`（图片传完那句提示 + 2.5/1.2 秒停留 + 旧定时器不作废）。旧的 `verify_note.py`
 （量"提示多占几像素"）随这次改造删掉了。对照图要**连着 topbar 一起裁**才看得出对齐：
 `outputs/shoot_pill.py`。
 
@@ -410,7 +443,9 @@ JS 引用）全查不到、已删的类名与 svg 文件名查不到、12 条 pa
 `verify_photo.py` 7、`verify_size.py` 10、`verify_center.py` 11、`verify_cut.py` 9、
 `verify_h179.py` 13、`verify_nodesc.py` 13、`verify_land.py` 6、`verify_plane2.py` 7 全 OK；
 再往末又加了两轮（楷体输入框 + 提示不顶面板），重跑后新增 `verify_kai_body.py` 14、
-`verify_note_fixed.py` 11，上面那串数字不变。
+`verify_note_fixed.py` 11，上面那串数字不变；最后一轮（图片传完的提示）再加 `verify_sendok.py` 14。
+**这批的跑法**：几何/时序类脚本**串行**跑（四套并行时 swiftshader 抢满，`verify_plane2` 假 FAIL 两条，
+单跑 7/7）；`verify_kai_body` 桌面那一档现在会先等字体加载再量，别再拿 168.3 当"面板缩了"。
 **`verify_shake` 的控制组这轮修过一次，是脚本的问题不是页面的**：现在旧版那份也引用 579KB 的
 `XMasKai`，沙箱里只有 ~8fps，原来每步 320ms 的采样窗口一帧都抓不到；而且 `nforce` 是在 `resize`
 事件里跑的，读数常落在下一帧（标签已翻到 `w390`/`out*`）。于是步间隔 320 → **460ms**、
