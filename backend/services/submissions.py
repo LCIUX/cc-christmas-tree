@@ -35,6 +35,9 @@ def receipt_message(visible: bool, pending: int = 0) -> str:
 
 
 def _clean(value: str | None, cap: int, label: str, *, required: bool) -> str | None:
+    """清洗 + 限长。**cap <= 0 = 不限长**（2026-12-11 用户"不需要设置上限"，
+    于是 TEXT_MAX_LEN 默认 0；这里必须判 `cap > 0` 再比长度——写成 `len > cap` 的话
+    0 会变成"一个字都不许有"，整条祝福接口当场全 422）。"""
     cleaned = text_utils.clean(value)
     if not cleaned:
         if required:
@@ -43,7 +46,7 @@ def _clean(value: str | None, cap: int, label: str, *, required: bool) -> str | 
                 detail={"limit": cap},
             )
         return None
-    if len(cleaned) > cap:
+    if cap > 0 and len(cleaned) > cap:
         raise errors.Unprocessable(
             f"{label}太长了：{len(cleaned)} 个字，上限 {cap} 个",
             detail={"limit": cap, "actual": len(cleaned)},

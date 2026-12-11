@@ -151,12 +151,19 @@ class Settings:
     image_max_pixels: int = 40_000_000
     webp_quality: int = 78
     thumb_max_side: int = 480
-    text_max_len: int = 500
+    # 0 = 不限长（2026-12-11 用户："不需要设置上限"）。DB 里 body 是 Text，本来就没列宽限制；
+    # 最外层还剩 nginx 的 client_max_body_size 14m 兜着，不至于让人拿几 MB 的字符串灌库。
+    # 要收回来就在这里或 .env 里填一个正数（TEXT_MAX_LEN=500）。
+    text_max_len: int = 0
     nickname_max_len: int = 32
 
     # ---- 配额 ----
-    rate_ip_day: int = 20
-    rate_global_day: int = 300
+    # 两道闸默认都关（0 = 不限，2026-12-11 用户："不需要设置上限"，他截图里那条
+    # "你今天提交得太多了，歇一天再来吧"就是第一道闸）。
+    # 关掉的代价写清楚：脚本或别人转发链接后可以不停往墙上灌，只能靠他自己在后台删。
+    # 想开回来填正数即可（RATE_IP_DAY=20 / RATE_GLOBAL_DAY=300），代码不用动。
+    rate_ip_day: int = 0
+    rate_global_day: int = 0
 
     # ---- 网络与其它 ----
     behind_proxy: bool = True
@@ -195,10 +202,10 @@ def load_settings() -> Settings:
         image_max_pixels=_int("IMAGE_MAX_PIXELS", 40_000_000),
         webp_quality=_int("WEBP_QUALITY", 78),
         thumb_max_side=_int("THUMB_MAX_SIDE", 480),
-        text_max_len=_int("TEXT_MAX_LEN", 500),
+        text_max_len=_int("TEXT_MAX_LEN", 0),
         nickname_max_len=_int("NICKNAME_MAX_LEN", 32),
-        rate_ip_day=_int("RATE_IP_DAY", 20),
-        rate_global_day=_int("RATE_GLOBAL_DAY", 300),
+        rate_ip_day=_int("RATE_IP_DAY", 0),
+        rate_global_day=_int("RATE_GLOBAL_DAY", 0),
         behind_proxy=_bool("BEHIND_PROXY", True),
         cors_origins=os.environ.get("CORS_ORIGINS", "").strip(),
         public_base_url=os.environ.get("PUBLIC_BASE_URL", "").strip(),

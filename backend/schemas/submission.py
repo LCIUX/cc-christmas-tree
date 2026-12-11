@@ -94,12 +94,15 @@ class RejectIn(BaseModel):
 class TextIn(BaseModel):
     """POST /api/texts 的请求体。
 
-    长度上限在这里先判一次是故意的：pydantic 报错的字段名比人话提示更准，
-    而且能让"空字符串"和"超长"在进业务层之前就被挡掉。
-    真正的清洗（去控制字符、压空行、算规范化后的长度）还在 services 里。
+    **不设长度上限**（2026-12-11 用户："不需要设置上限"）：原来这里写死 `max_length=2000`，
+    比业务层的 TEXT_MAX_LEN 还大，等于一道没人知道的暗闸——它会在 pydantic 层就把超长请求
+    变成一条字段名式的报错（"Input should be at most 2000"），前端念不出人话。
+    现在只挡空串，长度交给 services 的 `_clean()`（`TEXT_MAX_LEN=0` 即不限），
+    最外层剩下 nginx 的 `client_max_body_size 14m` 兜体积。
+    真正的清洗（去控制字符、压空行、算规范化后的长度）仍在 services 里。
     """
-    text: str = Field(..., min_length=1, max_length=2000, description="祝福文字，保留换行")
-    nickname: str | None = Field(None, max_length=64, description="署名，可空")
+    text: str = Field(..., min_length=1, description="祝福文字，保留换行；不限长")
+    nickname: str | None = Field(None, max_length=64, description="署名，可空（页面里没有这个输入框）")
 
 
 def _media_url(sha1: str, s: Settings, kind: str) -> str:

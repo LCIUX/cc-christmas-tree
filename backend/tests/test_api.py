@@ -95,11 +95,26 @@ def test_控制字符被清掉_换行保留(client, unique_ip):
     assert "\n\n\n" not in body["text"], "连续空行该被压成最多一个空行"
 
 
-def test_文字超长_422_并把上限说清楚(client, unique_ip):
-    r = helpers.upload_text(client, text="祝" * 501, headers=unique_ip())
-    assert r.status_code == 422
-    detail = r.json()["error"]["detail"]
-    assert detail["limit"] == 500 and detail["actual"] == 501
+def test_默认不限长_五千字照样收(client, unique_ip):
+    """2026-12-11 用户："不需要设置上限" → TEXT_MAX_LEN 默认 0 = 不限。
+    这条钉住"0 是关掉，不是 0 个字都不许有"——`_clean()` 里少判一次 `cap > 0`
+    整条祝福接口就全 422，而这正是最容易写错的样子。"""
+    long = "圣诞快乐" * 1250          # 5000 字
+    r = helpers.upload_text(client, text=long, headers=unique_ip())
+    assert r.status_code == 201, r.text
+    body = client.get(f"/api/submissions/{r.json()['data']['id']}").json()["data"]
+    assert len(body["text"]) == 5000 and body["text"].startswith("圣诞快乐")
+
+
+def test_填了TEXT_MAX_LEN才限长_并把上限说清楚(fresh_client, unique_ip):
+    """闸还在，只是默认关掉：填正数就该限，且报错要把上限与实际字数说清楚。"""
+    with fresh_client(text_max_len=500) as c:
+        r = helpers.upload_text(c, text="祝" * 501, headers=unique_ip())
+        assert r.status_code == 422, r.text
+        detail = r.json()["error"]["detail"]
+        assert detail["limit"] == 500 and detail["actual"] == 501
+        assert "上限 500" in r.json()["error"]["message"]
+        assert len(helpers.upload_text(c, text="祝" * 500, headers=unique_ip()).text) > 0
 
 
 # ---------------------------------------------------------------- 下架与回收
