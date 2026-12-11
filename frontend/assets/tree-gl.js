@@ -2071,6 +2071,9 @@ void main(){
     _photoLoad(rec) {
       if (rec.tex || rec.loading || rec.bad) return;
       if (rec.retryAt && performance.now() < rec.retryAt) return;   // [v2.70] 退避等待中，先跳过
+      /* [轮播] 排队换内容期间不要并发加载：_pendingLoad 正拿着同一张 rec 在取新图，
+         这里再按**旧 src** 起一次的话，两边谁先回来不定，会出现"换回去了"的鬼影。 */
+      if (rec.pendingSrc) return;
       rec.loading = true;
       const im = new Image();
       im.onload = () => { rec.loading = false; rec.retryAt = 0; rec.tries = 0; this._photoTex(rec, im); };
@@ -2139,28 +2142,79 @@ void main(){
       this.photoResident = res; this.photoPending = pen;
     }
     setPhotoBudget(n) { this.photoBudget = Math.max(4, Math.min(64, n | 0)); }
-    _photoTex(rec, im) {
+    /* ---------- [轮播] 换一张卡的内容，**不动位置** ----------
+       星云的布局是"序号 i → 黄金角壳层上的一个格子"，位置、半径、收缩全由 i 和张数决定。
+       所以访客图上线只能**同格换 src**：张数一改 spread/sizeK 就重算，整片星河会集体挪位
+       （用户要的是"顶掉现有的那一张"，不是"重新排一遍"）。
+       另外新图**先加载、拿到纹理再换**，不要先清 rec.tex——清了就有一段"空框"，
+       在缓慢的手机上就是一块突然消失的照片。 */
+    swapPhoto(i, item) {
+      const rec = this.photos[i];
+      const src = item && String(item.src || '');
+      if (!rec || !src || this.errors.length) return false;
+      if (rec.src === src) {                       // 内容没变（周期滚动后仍然选中它）：只补元数据
+        if (item.date != null) rec.date = item.date;
+        if (item.caption != null) rec.caption = item.caption;
+        rec.pendingSrc = '';
+        return false;
+      }
+      rec.pendingSrc = src;
+      rec.pendingDate = item.date || '';
+      rec.pendingCaption = item.caption || '';
+      /* 这张之前若是 404 到底（bad=1）或被退避中，换内容等于重新开始计数；
+         否则新 src 永远不会被尝试第二次。 */
+      rec.bad = 0; rec.tries = 0; rec.retryAt = 0;
+      this._pendingLoad(rec);
+      return true;
+    }
+    _pendingLoad(rec) {
       const gl = this.gl;
-      if (!gl || this.errors.length) return;
+      if (!gl || !rec.pendingSrc || rec.pendingBusy) return;
+      rec.pendingBusy = true;
+      const im = new Image();
+      const mine = rec.pendingSrc;                 // 期间可能又换过一次，只认最后一次
+      im.onload = () => {
+        rec.pendingBusy = false;
+        const made = this._texOf(im);
+        if (!made) { rec.pendingSrc = ''; return; }
+        if (rec.pendingSrc !== mine) return;       // 已经换了更新的：这张直接丢
+        if (rec.tex) gl.deleteTexture(rec.tex);    // 旧的到此为止，新的已经就绪
+        rec.tex = made.tex;
+        rec.src = mine;
+        rec.aspect = made.aspect;
+        rec.date = rec.pendingDate; rec.caption = rec.pendingCaption;
+        rec.pendingSrc = ''; rec.pendingDate = ''; rec.pendingCaption = '';
+        rec.size[1] = 0; rec.uv = [1, 1, 0, 0];    // 高度交给 updatePhotos 按新宽高比重算
+      };
+      im.onerror = () => { rec.pendingBusy = false; };   // 换图失败就保留原来那张，别把格子清空
+      im.src = rec.pendingSrc;
+    }
+    /* 把一张解码好的位图做成带 mipmaps 的纹理；尺寸裁到"够用就好"（原注释见下）。 */
+    _texOf(im) {
+      const gl = this.gl;
+      if (!gl || this.errors.length) return null;
       const iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height;
-      if (!iw || !ih) return;
-      rec.aspect = iw / ih;                                  // 照片按自己的方向显示
-      /* [v2.40] 撤掉 v2.39 的拍立得相框（用户："还是不要相框了吧"）。
-         回到裸图直接上纹理：卡片形状 = 照片形状，uv 不用裁。 */
-      rec.size[1] = 0;                                       // 交给 updatePhotos 按"固定高度"重算
-      rec.uv = [1, 1, 0, 0];
+      if (!iw || !ih) return null;
+      const aspect = iw / ih;
+      const t = this._texFrom(iw, ih, im, aspect);
+      return t ? { tex: t, aspect } : null;
+    }
+    _texFrom(iw, ih, im, aspect) {
+      const gl = this.gl;
+      if (!gl || this.errors.length) return null;
       /* [v2.43] 纹理按"够用就好"的尺寸上传：星河里一张卡片在屏上只有几十 px，
          原图 1188×540 是十几倍超采样，白占显存——也就没法把 54 张全留在显存里，
          于是不停驱逐/重传 = 用户看到的"一闪一闪"。放大态另有 #sky 高清层负责清晰度。 */
       const MAXW = 700;
-      let src = im;
+      let src = im, sw = iw, sh = ih;
       if (iw > MAXW) {
         try {
           const cv = document.createElement('canvas');
-          cv.width = MAXW; cv.height = Math.max(2, Math.round(ih * MAXW / iw));
+          sw = MAXW; sh = Math.max(2, Math.round(ih * MAXW / iw));
+          cv.width = sw; cv.height = sh;
           const g2 = cv.getContext('2d');
-          if (g2) { g2.drawImage(im, 0, 0, cv.width, cv.height); src = cv; }
-        } catch (_) { src = im; }
+          if (g2) { g2.drawImage(im, 0, 0, sw, sh); src = cv; }
+        } catch (_) { src = im; sw = iw; sh = ih; }
       }
       const t = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, t);
@@ -2173,7 +2227,17 @@ void main(){
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      rec.tex = t;
+      return t;
+    }
+    _photoTex(rec, im) {
+      const made = this._texOf(im);
+      if (!made) return;
+      rec.aspect = made.aspect;                                  // 照片按自己的方向显示
+      /* [v2.40] 撤掉 v2.39 的拍立得相框（用户："还是不要相框了吧"）。
+         回到裸图直接上纹理：卡片形状 = 照片形状，uv 不用裁。 */
+      rec.size[1] = 0;                                       // 交给 updatePhotos 按"固定高度"重算
+      rec.uv = [1, 1, 0, 0];
+      rec.tex = made.tex;
     }
     /* 放大的目标尺寸：落在相机正前方 dd 处，按"水平 84% 屏宽 / 垂直 60% 屏高"的盒子收，
        于是横图吃满宽、竖图吃满高，跟张数与 sizeK 完全无关。 */
@@ -2750,6 +2814,17 @@ this._tick('blurV');
                  d: +((A[2] + D[2]) / 2).toFixed(1) };
       },
       setPhotos: (list) => t.setPhotos(list),
+      /* [轮播] 页面侧要同步 PHOTOS[]/#sky/DOM 墙三份平行列表，所以要能读回每格现在的
+         src/onScreen/focus —— 不给这个口子，页面就只能猜，猜错就是"星海里一张、放大是另一张"。 */
+      swapPhoto: (i, item) => t.swapPhoto(i, item),
+      photoAt: (i) => {
+        const p = t.photos[i];
+        return p ? { src: p.src, date: p.date, caption: p.caption, onScreen: !!p.onScreen,
+                     aspect: p.aspect || 0, hasTex: !!p.tex, pending: p.pendingSrc || '' } : null;
+      },
+      photoCount: () => t.photos.length,
+      photoOnScreen: (i) => !!(t.photos[i] && t.photos[i].onScreen),
+      offScreenSlots: () => t.photos.map((p, i) => [p, i]).filter(([p]) => !p.onScreen).map(([, i]) => i),
       setPhotoGate: (v) => t.setPhotoGate(v),
       setTextPan: (f) => t.setTextPan(f),
       setPhotoPan: (f) => t.setPhotoPan(f),

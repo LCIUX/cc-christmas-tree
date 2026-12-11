@@ -117,8 +117,9 @@ def notice_for(pending: int) -> str | None:
     return None
 
 
-async def list_public(database, *, limit: int, before_id: int | None) -> list[Submission]:
-    return await crud.list_public(database, limit=limit, before_id=before_id)
+async def list_public(database, *, limit: int, before_id: int | None,
+                      kind: str = "all") -> list[Submission]:
+    return await crud.list_public(database, limit=limit, before_id=before_id, kind=kind)
 
 
 async def get_public(database, submission_id: int) -> Submission:
