@@ -7,7 +7,7 @@
 | `xmas-title.woff2` | Ma Shan Zheng（马善政毛笔楷书） | 马善政，via Google Fonts | SIL OFL 1.1 | 85KB · 294 码位（含 182 个汉字） |
 | `xmas-flower.woff2` | Alex Brush | Robert E. Leuschke（TypeSETit），via Google Fonts | SIL OFL 1.1 | 33KB · 225 码位（拉丁） |
 | `great-vibes.woff2` | Great Vibes | Sudeep Chatterjee（Fontsource 分发） | SIL OFL 1.1 | 42KB · 230 码位（拉丁，大首字专用） |
-| `xmas-kai.woff2` | 阿里妈妈东方大楷 Alimama DongFangDaKai | 阿里妈妈（阿里巴巴集团），经 `cn-fontsource-alimama-dong-fang-da-kai-regular` 分包 | **非 OFL**，官方声明永久免费商用，版权仍属阿里巴巴 | 579KB · 1812 码位（2026-12-11 末从 343 扩裁：弹窗全部文案 + 站内后端提示 + **常用汉字前 1500** + ASCII + 中文标点，见下） |
+| `xmas-kai.woff2` | 阿里妈妈东方大楷 Alimama DongFangDaKai | 阿里妈妈（阿里巴巴集团），经 `cn-fontsource-alimama-dong-fang-da-kai-regular` 分包 | **非 OFL**，官方声明永久免费商用，版权仍属阿里巴巴 | **2.43MB · 7017 码位 = 整份**（2026-12-11 末用户"把字体全量下载吧"，不再裁；裁子集的路线与数据见下，想退回随时能退回） |
 
 前三支是 OFL 1.1：允许随作品再分发，条件是不得单独售卖字体本身、修改后不得使用原字体名、
 并**保留许可声明**。完整条款见 <https://openfontlicense.org/>。
@@ -83,6 +83,35 @@ name 记录一起裁掉，所以这四个文件里的 `family` / `license` 字�
 `font-display` 也从 `block` 改成了 `swap`：87KB 时不可见期看不见，579KB 在手机网上会被看见。
 换字体**必须升 URL 上的 `?v=`**——老访客缓存里还是那份 343 码位的，症状是"他打的字仍是黑体"，
 从代码上完全看不出问题。
+
+**2026-12-11 末改成整份（7017 码位 / 2.43MB）**——用户一句"把字体全量下载吧"，于是不再裁子集，
+直接把 `tools/_raw/AlimamaDongFangDaKai.ttf`（4.93MB）整份转 woff2 覆盖同名文件，`?v=` 升到 `20261211b`：
+
+    python3 -c "from fontTools.ttLib import TTFont; f=TTFont('.../AlimamaDongFangDaKai.ttf'); f.flavor='woff2'; f.save('assets/fonts/xmas-kai.woff2')"
+
+**没有再砍任何东西**：量过源件的表分布，`glyf` 占 **98.1%**（`GSUB` 才 1KB，`cmap/loca/hmtx` 各 28KB），
+所以这份 2.43MB 几乎全是轮廓本身，不存在"去掉字形表能省一半"那种便宜。
+
+整份换来的是（都是脚本量出来的，不是估的）：**GB2312 国标简体 6763 个汉字 100% 覆盖**
+（1812 子集只有 25.02%，即"随便打一句简体祝福"要靠概率不掉字）。
+仍然要说清两个边界：
+
+1. **繁体与人名罕用字依旧缺**。汉字区 `U+4E00–9FFF` 共 20992 码位，这支只收 6763 个（32.2%）；
+   实测缺 `龍 鳳 雲 飛 紅 艷 輝 軍 軒 偉 傑 穎 玥 囍 強 濤 貞 靜 麗 陽 鋒` 这一类。
+   缺的字会掉回系统字体，一个词里半楷半黑——**这不是子集没裁够，是这支字体本来就没有**，
+   要连繁体一起吃下得换家族（思源宋体那类，20MB+ 量级），不是再扩裁能解决的。
+2. **2.43MB 只在点开上传弹窗时才下载**：`@font-face` 是"渲染到才取"，用它的四处
+   （`.uhead b` / `.usend b` / `#u-note` / `#u-body`）都在 `display:none` 的 `#uform` 里。
+   看树的人一个字节不多下；代价是第一次点开弹窗会先用系统字体顶上、楷体到了再换脸
+   （`font-display:swap`，逐字进场只演 opacity/transform，不会跳位），之后走缓存。
+
+**取证时别问浏览器"缺不缺字"**：`document.fonts.check('16px XMasKai', '龍')` 对**这支字体没有的字**
+回的是 `true`——它问的是"渲染这段字要用到的字体加载好了吗"，缺的字改用回退字体，而系统字体永远算加载好。
+所以判覆盖只读 woff2 的 cmap（`outputs/shoot_kai_full.py` 里两个都打了，对照着看这个坑），
+`fonts.check` 只适合用来**等字体下载完**。
+
+要退回子集：`NCHARS=1500 python3 outputs/subset_kai_common.py` 重生成 579KB 那份，
+再把 `?v=` 升一位。页面代码不用动。
 
 `index.html` 里四处用法：`XMasTitle` 正文标题与散字粒子、`XMasFlower` 左上角标、
 `GreatVibes` 信件的大首字母、`XMasKai` 上传弹窗的**全部**文字
