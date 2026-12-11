@@ -60,7 +60,6 @@ html.kb:not(.rotl) body{overflow:hidden;overflow:clip}
    的裸 `#id`，所以放在一处就够，不必跟在三条原规则后面各写一遍。 */
 html.kb:not(.rotl) #corner{top:max(calc(var(--sa-t) + 8px), calc(var(--kbh, 100vh) * .13))}
 html.kb:not(.rotl) #upanel{max-height:calc(var(--kbh, 100dvh) - 92px)}
-html.kb:not(.rotl) #u-shot img{max-height:min(calc(var(--kbh, 100vh) * .58), 320px)}
 @media (orientation:portrait){
   html.kb:not(.rotl) #corner{top:max(calc(var(--sa-t) + 54px), calc(var(--kbh, 100vh) * .12))}
 }
@@ -289,9 +288,10 @@ html.touch #dock .dsep,html.touch #umenu .dsep{display:block}
    `#upanel{width:101px}` + `#upanel.wide{width:200px}`，由 `showMenu()/showForm()` 挂摘。
    实测（390×844 / DPR3，outputs/verify_menu.py）：
      菜单屏 101×44 —— 两颗按钮各 44×44（左 l=6、右 l=51），图标盒子 36px；
-     表单屏（文字档）200×237；出提示时 +42 = 279，长提示折两行 = 284
-       （提示行从 13px/1.4 提到 14px/1.5，是字体搬过去的副作用）；
-     `.ubox` 174×132、送出键右距 10px，两屏都零横向溢出（scrollWidth == clientWidth）。
+     表单屏（文字档）200×**179** —— 9 + 标题 40 + `.ubox` 74 + 3 + 送出行 42 + 11；
+       出提示时 +49 = 228（同日更早的几个值是 244 → 237 → 201，一路是他三次让收高度收到的，
+       179 这一档的口径是"写入框正好两行"）；
+     `.ubox` 174×74、送出文字右缘离面板右缘 27px，两屏都零横向溢出（scrollWidth == clientWidth）。
    面板自己的 padding 归 0（胶囊要顶到两端），内缩挪进 `#uform{padding:9px 11px 11px}`
    —— 左中右与上下都与旧的 7+2 / 7+4 逐位相等。送出键抬高那次改的是 `.ubox{margin-bottom}`，
    见 `#uform` 与 `.ubox` 两条注释。 */
@@ -428,33 +428,42 @@ html.touch #dock .dsep,html.touch #umenu .dsep{display:block}
 /* 预览容器：**不描边、不垫底色**（用户要的），底板就是一张紧贴在图外面的壳——
    padding:0、无 background、无那圈 1px 亮边，圆角由 overflow:hidden 直接切图片自己。
    横图/竖图/方图都按原比例完整显示（见下面 img 的 max-* 夹取）。 */
-#u-shot{position:relative;margin:0;padding:0;border-radius:12px;overflow:hidden;
+/* [2026-12-11 末] **预览容器钉成 50px 高**（用户："分享图片那一块，弹窗不要随着图片自适应，
+   高度固定和这个祝福的这个面板一样高，图片要自适应大小"）。
+   关键是这一条 `--ph` 而不是给 `.ubox` 或面板写死：文字档里 `.ubox` = 12 + 50 + 12 = 74，
+   图片档把内缩让给图（下面 `#uform.imgmode` 两条）= 0 + 74 + 0 = **同样 74**，
+   面板两屏都是 9 + 标题 40 + 74 + 3 + 送出行 42 + 11 = **179**，逐像素相等。
+   原来 `#u-shot img{max-height:min(58vh,320px)}` 是让**图决定框**——一张竖长聊天截图能把面板撑到 449，
+   现在换成图去适配框：`object-fit:contain` + `max-height:var(--ph)`，横图竖图方图都等比缩到这里面，
+   一像素都不裁，只是变小。 */
+#u-shot{--ph:50px;position:relative;margin:0;padding:0;border-radius:12px;overflow:hidden;height:var(--ph);
   display:none;place-items:center}
-/* 删除叉叉钉在**写入区的右上角**（定位基准是 .ubox 这个 relative 容器，不是图片本身；
-   2026-12-11 起 .ubox 不再是玻璃，但"跟着容器走、图怎么换比例它都不动"这件事没变），
-   于是图怎么换比例它都不动。只在有预览时出现——显隐用兄弟选择器 #u-shot.on ~ #u-clear，
-   JS 不用管。它是"移除这张图"而不是"关掉弹窗"，所以做成实色红点，不再套一层玻璃。 */
-#u-clear{
-  position:absolute;top:8px;right:8px;z-index:3;width:24px;height:24px;display:none;place-items:center;
-  border:0;border-radius:50%;background:#e8483c;color:#fff;cursor:pointer;
-  font:700 13px/1 -apple-system,"Segoe UI",sans-serif;
-  box-shadow:0 2px 8px rgba(0,0,0,.55),0 0 0 1.5px rgba(255,255,255,.28);
-  touch-action:auto;transition:transform .12s ease,background .12s ease
-}
-#u-shot.on ~ #u-clear{display:grid}
-#u-clear:hover{background:#ff5a4d}
-#u-clear:active{transform:scale(.88)}
+/* [2026-12-11 末] 这里原本有一颗"移除这张图"的按钮：先是贴在预览图右上角的红色 ✕，
+   后来换成用户给的 删除.svg 并搬进送出行、与「送出」同一中线水平居中。他紧接着有一句
+   "算了，图片这一块不需要删除图标了。不需要删除了"，于是**整条删除**（HTML/CSS/JS 都不留），
+   不要"先藏起来以后再说"。这一屏退出与换图的办法回到：返回键回菜单、点相机重选一张覆盖、
+   飞机键关弹窗；出错那一路本来就会 dropShot() 自己把预览撤掉。
+   取证脚本 outputs/verify_nodesc.py（页面里查不到那颗按钮、那个已删的显隐类、那枚 svg 文件名才算过）。 */
 #u-shot.on{display:grid}
+/* [2026-12-11 末] 图片档把 `.ubox` **上下**那 12px 内缩整个让给图（左右仍留 12）：
+   高度预算一分没多——旧的是 12 + 50 + 12 = 74，现在是 0 + 74 + 0 = 74，面板仍然 179，
+   可同一张图大一倍多：1200×620 的横图从 96.8×50 变 143.1×74，竖屏聊天截图从 23.1×50 变 34.2×74。
+   `padding:0 12px` 而不是 `margin:-12px`：负上边距会在"正在传 / 出错"那行提示出现时
+   把图拽到提示文字上面压住它；去掉内缩则只是往下长，`#u-note` 自带的 7px 下间距还在，永远不叠。
+   类由 `showForm()` 挂摘（与 `#u-shot.on` 同一处判断），切回文字档自动回落 50。 */
+#uform.imgmode .ubox{padding:0 12px}
+#uform.imgmode #u-shot{--ph:74px}
 /* object-fit:cover 会把截图裁掉一块——聊天/游戏截图的看点往往就在边上，不能裁。
    现在由 max-width/max-height 夹住、宽高自动按比例走：整张全在，一像素都不少。 */
 #u-shot img{display:block;width:auto;height:auto;max-width:100%;
-  max-height:min(58vh,320px);object-fit:contain}
+  max-height:var(--ph);object-fit:contain}
 /* 内边距四边对齐（原来底部留了 26px 给"贴在框底的那行提示"——提示已经不在那儿了，
    那 26px 就变成用户说的"图片下方一大块空白"）。
    min-height 也去掉：文字档的高度由 textarea 自己撑，图片档由预览图撑。
    [2026-12-11] 这块不再是玻璃（.glass/data-gf 与那份 gf-ubox 滤镜都已删），
-   所以 `border-radius` 一并去掉——没有底就没有可切的角；`position:relative` 必须留着，
-   红色叉叉是按它定位在容器右上角的。照片的圆角由 `#u-shot{border-radius:12px;overflow:hidden}`
+   所以 `border-radius` 一并去掉——没有底就没有可切的角；`position:relative` 留着当锚
+   （右上角那颗红叉已经整条删除，见下面 #u-shot 之后那段注释，这一格暂时没别的东西要贴）。
+   照片的圆角由 `#u-shot{border-radius:12px;overflow:hidden}`
    自己管，跟材质无关。 */
 /* [2026-12-11 末] `margin-bottom:10px → 3px` 才是"把送出键抬高"的正确旋钮：
    它是送出键上面唯一的空隙（`.ufoot` 自己只有 2px 上内缩），砍这里等于整行往上走 7px，
@@ -470,7 +479,7 @@ html.touch #dock .dsep,html.touch #umenu .dsep{display:block}
    72 = 16px × 1.55 ≈ 2.9 行，超出就在框里滚（滚动条已藏），不会把面板撑高。
    连带效果：面板 237 → **201** = 9 + 标题 40 + 写入区 96(12+72+12) + 3 + 送出行 42 + 11。 */
 #u-body{
-  display:block;width:100%;min-height:72px;height:72px;border:0;outline:none;background:transparent;
+  display:block;width:100%;min-height:50px;height:50px;border:0;outline:none;background:transparent;
   color:#fff;font:inherit;font-size:14px;line-height:1.55;resize:none;overscroll-behavior:contain;
   user-select:text;-webkit-user-select:text;touch-action:auto;padding:0;margin:0;
   scrollbar-width:none;-ms-overflow-style:none
@@ -847,7 +856,6 @@ html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-
       <p id="u-note" role="status" aria-live="polite"></p>
       <textarea id="u-body" rows="5" maxlength="300" aria-label="祝福"></textarea>
       <div id="u-shot"><img id="u-shot-img" alt=""></div>
-      <button id="u-clear" type="button" aria-label="移除这张图">&#10005;</button>
     </div>
     <div class="ufoot">
       <!-- [2026-12-11] 送出键退回**纯文本按钮**（用户："送出按钮也是，不要叠一层也太玻璃了，
@@ -935,7 +943,7 @@ function resize(force){
         "屏幕矮了 300px"重算 → 整幅场景被压缩并往上挪；
      ② 更狠的是**微信/部分安卓 webview 会把 layout viewport 一起缩掉**：`html/body` 是
         `position:fixed;inset:0;height:100%`，视口一变矮，这些层连 `vh` 单位的排版
-        （#corner 的 13vh、#u-shot 的 58vh）全跟着缩——就算 JS 不动，画面也已经被顶起来了；
+        （#corner 的 13vh、当年 #u-shot img 的 58vh）全跟着缩——就算 JS 不动，画面也已经被顶起来了；
      ③ Chrome 为了露出光标还会去滚 layout viewport。
 
    所以这次是**三层一起堵**：
@@ -2673,7 +2681,7 @@ requestAnimationFrame(loop);
     bodyEl.value = '';
   }
   /* 面板宽度两态：菜单是 88 的胶囊，点进去要 200 才塞得下写入区。挂摘只写在这一处，
-     于是 open()/close()/u-back/u-clear 这些回菜单的路径自动跟着回落到 88。
+     于是 open()/close()/u-back 这些回菜单的路径自动跟着回落到 101。
      宽度一变 → ResizeObserver → sync() 按新的 w×h×r 重建位移图，材质不会失配。 */
   function showMenu(){ form.classList.remove('on'); menu.style.display = ''; panel.classList.remove('wide'); }
   function showForm(k){
@@ -2691,6 +2699,9 @@ requestAnimationFrame(loop);
        于是"选了图没送 → 再点写一段祝福"框里还挂着那张图。
        现在预览显示与否由**当前是哪一档**决定：只有图片档且真有已选文件才亮。 */
     shot.classList.toggle('on', k === 'image' && !!picked);
+    /* 图片档另挂 imgmode：把 .ubox 的上下内缩让给预览图（见 CSS 里 #uform.imgmode 那两条）。
+       和上一行同一个判断、同一处写，所以切到文字档 / 回菜单时自动摘掉，不会有第三种状态。 */
+    form.classList.toggle('imgmode', k === 'image');
     prog('送出'); say('');
     /* 写入区/预览图换了档，弹窗外壳的高度跟着变 → 同步**外壳**的位移图。
        （2026-12-11 之前这里是 sync(.ubox)，因为那时框自己就是一块玻璃。） */
@@ -2718,15 +2729,6 @@ requestAnimationFrame(loop);
     if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); el.click(); }
   }));
   back.addEventListener('click', showMenu);
-  /* 红色叉叉 = 把已选的图丢掉、退回两个选项那一屏。对象 URL 一定要 revoke，
-     不然每换一张图就在内存里留一张整图（手机上几 MB 一张）。 */
-  $('u-clear').addEventListener('click', (e) => {
-    e.stopPropagation();
-    if (busy) return;
-    dropShot();
-    showMenu(); say('');
-  });
-
   /* ---- 选图：先本地看一眼再送，取消选择就退回菜单 ---- */
   fileEl.addEventListener('change', () => {
     const f = fileEl.files && fileEl.files[0];
