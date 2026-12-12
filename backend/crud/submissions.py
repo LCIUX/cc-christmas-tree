@@ -133,11 +133,16 @@ async def list_public(database, *, limit: int, before_id: int | None,
     `kind="image"` 只回带图的（`image_sha1 is not null`）——照片轮播要的就是这个：
     列表接口没有"内容类型"这一列（图和文字靠 `image_sha1` / `body` 是否为空区分），
     前端如果自己翻几页去筛，文字一多就凑不满一批图。**默认 `"all"`，老调用方行为不变。**
+
+    `kind="text"` 反过来只要写了字的（`body` 非空）——第三页墙上那些文字卡用它。
+    两档都是服务端筛，理由同上：别让前端翻页去凑。
     """
     async with database.read() as session:
         stmt = _public_select().where(SubmissionRow.status == SubmissionStatus.APPROVED.value)
         if kind == "image":
             stmt = stmt.where(SubmissionRow.image_sha1.is_not(None))
+        elif kind == "text":
+            stmt = stmt.where(SubmissionRow.body.is_not(None), func.length(SubmissionRow.body) > 0)
         if before_id is not None:
             stmt = stmt.where(SubmissionRow.id < before_id)
         rows = (await session.execute(stmt.order_by(SubmissionRow.id.desc()).limit(limit))).all()

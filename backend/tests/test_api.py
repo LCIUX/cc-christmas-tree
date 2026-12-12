@@ -59,6 +59,21 @@ def test_kind_image_只回带图的_默认行为不变(client, unique_ip):
     assert client.get("/api/submissions?kind=%E4%B9%B1%E5%A1%AB").status_code == 422
 
 
+def test_kind_text_只回写了字的(client, unique_ip):
+    """第三页墙上的文字卡要"只有字的那几条"。和 kind=image 同一个理由：
+    筛必须落在 SQL 里，别让前端翻页去凑。"""
+    img = helpers.upload_image(client, image=helpers.unique_image(640, 480),
+                               headers=unique_ip()).json()["data"]
+    txt = client.post("/api/texts", json={"text": "今年也一起过冬"},
+                      headers=unique_ip()).json()["data"]
+
+    only = client.get("/api/submissions?limit=50&kind=text").json()["data"]
+    ids = {x["id"] for x in only}
+    assert txt["id"] in ids and img["id"] not in ids, "kind=text 里不该混进只带图的"
+    assert all(x["text"] for x in only), "kind=text 里出现了空文本"
+    assert client.get("/api/submissions?limit=50&kind=image").json()["data"]
+
+
 def test_不带图片字段_400(client, unique_ip):
     r = helpers.upload_image(client, image=None, headers=unique_ip())
     assert r.status_code == 400

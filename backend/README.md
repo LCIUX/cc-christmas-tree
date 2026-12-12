@@ -67,7 +67,7 @@ python -m pytest backend/tests -q          # 91 条；没装 pgserver 就设 TES
 | --- | --- | --- |
 | POST | `/api/uploads` | **传一张图**。multipart：`image` 必填、`nickname` 选填 → 201 + `Location`，当场公开 |
 | POST | `/api/texts` | **传一段文字**。JSON：`{"text": "...", "nickname": "..."}`，`text` 必填 → 201 + `Location` |
-| GET | `/api/submissions?limit=&before=` | 墙上的祝福，最新在前，keyset 分页 |
+| GET | `/api/submissions?limit=&before=&kind=` | 墙上的祝福，最新在前，keyset 分页。`kind=image` 只要带图的、`kind=text` 只要带字的（默认 `all`） |
 | GET | `/api/submissions/{id}` | 单条；已下架的对外一律 404 |
 | GET | `/api/stats` | approved / pending / rejected / today_new / latest_id |
 | GET | `/api/media/{sha1}.webp`<br>`/api/media/{sha1}-thumb.webp` | 公开中的图；`Cache-Control: public, max-age=31536000, immutable` |
@@ -250,16 +250,17 @@ Python 的 `fileConfig` 默认 `disable_existing_loggers=True`，而 `AUTO_MIGRA
 3. ~~**前端接入上传**~~ —— 已经接上（v2.85）：右上角多了一颗独立的玻璃上传键，
    点开出照片/文本两个选项，分别打 `/api/uploads` 和 `/api/texts`，
    限额从 `GET /api` 读，错误提示直接用服务端那句 `error.message`。
-   **还没接的是"上传的东西出现在墙上"**：
-   **图片这条 2026-12-12 接上了**——前端读 `GET /api/submissions?kind=image`（本次新加的过滤，
+   **接的是"上传的东西出现在墙上"**：
+   **图片 2026-12-12 接上**——前端读 `GET /api/submissions?kind=image`（本次新加的过滤，
    只回带图的，省得轮播为了几张图翻一整串纯文字），把访客照片按 20 分钟一批的哈希
    顶进第二幕星云的格子，刚传完那张立刻占一格，本地图被顶掉后下一批自己回来；
    拿不到接口时一格都不换。细节与取证见 `../frontend/README.md`「星云海里的照片轮播」。
    **`reject`/`delete` 是真在用的**：下架之后 `/api/media` 返 404，而它也从
    `/api/submissions` 的返回里消失了，所以下一次拉取（≤5 分钟）那一格就换回本地照片。
-   **文字仍然没接，第三页那面 DOM 墙也没接**（墙仍然只吃 `content.js` 的 `photos`/`wallOrder`）：
-   墙上的散字粒子只吃 `content.js` 里的 `corner`，
-   要灌进去得先解决下面第 4 条的字体子集。
+   **文字同日接上，走的是第三页那面 DOM 墙**（`kind=text`）：祝福变成一张拍立得纸片插在照片之间，
+   点开看全文。它是**普通 DOM 文本**，不是 GL 粒子，所以下面第 4 条那个字体子集**根本用不上**——
+   正文用的是已经全量化的 `xmas-kai.woff2`。下架同样在下次拉取（≤5 分钟）消失。
+   仍然没接的只有"墙上的**散字粒子**"：那部分只吃 `content.js` 里的 `corner`。
 4. **文字祝福的字体子集**。`assets/fonts/xmas-title.woff2` 是裁过的子集，
    陌生人写的字大概率不在里面；真要把文字灌进散字粒子，得在服务端按条 `pyftsubset`。
    （**2026-12-11 末动了一大半**：上传弹窗那一侧的 `xmas-kai.woff2` 从 343 码位一路换成**整份
