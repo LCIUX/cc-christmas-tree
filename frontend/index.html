@@ -730,8 +730,9 @@ html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-
   font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
   font-size:var(--pfs);letter-spacing:.02em;color:#969aa4}
 .pola .bd{position:absolute;left:8%;right:8%;top:21%;bottom:19%;overflow:hidden;
+  display:flex;flex-direction:column;justify-content:center;text-align:center;
   font-family:"XMasKai",-apple-system,"PingFang SC",serif;font-size:var(--tfs);
-  line-height:1.62;letter-spacing:.02em;color:#111318;text-align:left}
+  line-height:1.62;letter-spacing:.02em;color:#111318}
 .pola .tp{position:absolute;border-radius:1px;opacity:.94;
   clip-path:polygon(0 14%,100% 0,100% 86%,0 100%);box-shadow:0 1px 4px rgba(0,0,0,.26)}
 /* 点开之后的信纸：和瓦片上那张是同一张纸（同 hash → 同倾斜同贴纸），只是拉长到能读完整段。
@@ -745,6 +746,7 @@ html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-
   box-shadow:0 34px 90px -26px rgba(0,0,0,.9),0 0 0 1px rgba(255,222,164,.30)}
 #wfocus .pap .dt{top:8%;font-size:clamp(11px,1vw,14px)}
 #wfocus .pap .bd{top:26%;bottom:7%;overflow:auto;overscroll-behavior:contain;touch-action:auto;
+  justify-content:flex-start;   /* 展开全文从顶上读起（瓦片态是"居中预览"，这里居中会把开头推上去） */
   -webkit-overflow-scrolling:touch;scrollbar-width:none;line-height:1.95;
   font-size:clamp(14px,1.35vw,17px)}
 #wfocus .pap .bd::-webkit-scrollbar{display:none}
@@ -2632,30 +2634,24 @@ function polaGeom(it, boxW, boxH){
   return { cw, ch, h,
            rot: ((((h >>> 7) % 401) - 200) / 100).toFixed(2),   // −2°…+2°
            pfs: Math.max(10, Math.round(cw * 0.050)),           // 日期比正文小一档
-           tfs: Math.max(11, Math.round(cw * 0.058)) };
+           tfs: Math.max(12, Math.round(cw * 0.068)) };   // 正文（他 2026-12-13："字也可以再大一点点"）
 }
-/* 贴纸定位。ch 必须传**这一块纸自己的高度**：瓦片态是 cw/1.31，点开态是 0.82·cw（CSS 的
-   aspect-ratio:1/.82），拿一个当另一个用就会算错它伸进纸里有多深。
-   按"旋转后的外接框"算：贴纸是绕自己中心转的，只看 left/top 不知道它最后占多大——
-   旧版因此既被瓦片 overflow:hidden 切掉一截（他说的"被挡住挡死"），又会压住正文。
-   **只沿上边贴，而且一大半要悬在纸外**（他 2026-12-12"贴纸只允许在卡片的上方"，
-   2026-12-13 又追一句"贴纸都往上一点，太下了现在"）：上探量封顶按纸高算（0.17·ch ≈ 26px，
-   够吃掉格子 13.5px + 邻格 16px 的空隙，伸过去也不会被裁），纸里至少留 11px 才像贴在纸上。 */
-function tapeCSS(h, cw, ch){
+/* 贴纸定位。**只沿上边贴，且一半悬在纸外一半贴在纸里**（他一路点出来的定稿：
+   "贴纸只允许在卡片的上方" → "都往上一点" → "各一半就好了，现在又太外来"）。
+   做法：把条子旋转后的**外接框中心**放在纸的上边缘上（top = -t/2），于是上下各占 bh/2。
+   必须按外接框算：贴纸是绕自己中心转的，只看 left/top 不知道它最后占多大——
+   旧版因此既被瓦片 overflow:hidden 切掉一截（"被挡住挡死"），又会压住正文。
+   上探 bh/2 最多约 18px，落在"纸顶→瓦片顶 13.5px 内缩 + 16px 列间距"的空隙里，
+   而同一列上面那块是前一个兄弟节点、绘制在下 → 看得见也不会被裁。
+   与纸高无关，所以不再需要 ch 参数。 */
+function tapeCSS(h, cw){
   const ang = POLA_ANG[(h >>> 3) & 7];
   const pair = POLA_TAPES[(h >>> 9) % POLA_TAPES.length];
   const w = Math.max(12, Math.round(cw * 0.17)), t = Math.max(5, Math.round(cw * 0.068));
-  const chh = ch || (cw / POLA_AR);
   const rad = ang * Math.PI / 180;
   const bw = w * Math.abs(Math.cos(rad)) + t * Math.abs(Math.sin(rad));
-  const bh = w * Math.abs(Math.sin(rad)) + t * Math.abs(Math.cos(rad));
-  /* 探出纸边多少：让他说的"往上一点"有个下限——条子至少有一半悬在纸外，
-     但纸里仍留 ≥11px（不留就等于飘着，不像贴在纸上）。竖着的那几张最长（bh≈36），
-     上探封顶按纸高算（0.17·ch），留出格子 13.5px + 邻格 16px 的空隙，伸过去也不会被裁。 */
-  const up = Math.max(bh * 0.55, Math.min(bh - 11, chh * 0.17));
-  const cy = bh / 2 - up;
   const cx = Math.min(POLA_LANE[(h >>> 12) & 3] * cw, cw + (bw - w) / 2);
-  return 'left:' + (cx - w / 2).toFixed(1) + 'px;top:' + (cy - t / 2).toFixed(1) + 'px;' +
+  return 'left:' + (cx - w / 2).toFixed(1) + 'px;top:' + (-t / 2).toFixed(1) + 'px;' +
          'width:' + w + 'px;height:' + t + 'px;transform:rotate(' + ang + 'deg);' +
          'background:linear-gradient(180deg,' + pair[0] + ',' + pair[1] + ')';
 }
@@ -2671,7 +2667,7 @@ function polaEl(it, g){
   const dt = document.createElement('span'); dt.className = 'dt'; dt.textContent = it.date || '';
   const bd = document.createElement('div'); bd.className = 'bd'; bd.textContent = it.text || '';
   const tp = document.createElement('span'); tp.className = 'tp';
-  tp.style.cssText = tapeCSS(g.h, g.cw, g.ch);              // cssText 里只有我们自己算出来的数值
+  tp.style.cssText = tapeCSS(g.h, g.cw);              // cssText 里只有我们自己算出来的数值
   el.appendChild(dt); el.appendChild(bd); el.appendChild(tp);
   return el;
 }
@@ -2910,12 +2906,12 @@ function wallFocus(tile){
     if (bd){ bd.textContent = it.text || ''; bd.scrollTop = 0; }
     WALL.focus = tile;
     box.classList.add('tx'); box.classList.add('on');
-    /* 贴纸按**这块纸真正铺出来的尺寸**定位（.pap 的宽度是 min(84%,430px)，
-       从 W 反推不出来），所以要等它挂上 .on 之后再量——这一次强制回流换一张不被裁的贴纸，值。 */
+    /* 贴纸按**这块纸真正铺出来的宽度**定位（.pap 的宽度是 min(84%,430px)，从 W 反推不出来），
+       所以要等它挂上 .on 之后再量——一次强制回流换一张尺寸对的贴纸。 */
     if (pola && tp){
-      const pw = pola.offsetWidth || Math.min(430, W * 0.84);
-      tp.style.cssText = tapeCSS(g.h, pw, pola.offsetHeight || pw / POLA_AR);
-    } wallEl.classList.add('dim');
+      tp.style.cssText = tapeCSS(g.h, pola.offsetWidth || Math.min(430, W * 0.84));
+    }
+    wallEl.classList.add('dim');
     setWallActive(null);
     return;
   }
