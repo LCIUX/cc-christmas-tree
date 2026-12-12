@@ -726,9 +726,13 @@ html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-
   transform:translate(-50%,-50%) rotate(var(--rot,0deg));
   background:#fdfdff;border-radius:6px;
   box-shadow:0 12px 26px -10px rgba(0,0,0,.72),0 1px 0 rgba(255,255,255,.08)}
+/* 日期下面一条同色的细线（currentColor = 跟字一模一样的颜色，改字色线跟着改）。
+   .dt 是绝对定位 + white-space:nowrap，宽度就是文字本身，所以这条线正好压在日期下面；
+   留 .34em 的间距让线不至于贴着字底（中文数字的下沿本来就低）。 */
 .pola .dt{position:absolute;left:8%;top:9%;transform:translateY(-50%);white-space:nowrap;
   font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
-  font-size:var(--pfs);letter-spacing:.02em;color:#969aa4}
+  font-size:var(--pfs);letter-spacing:.02em;color:#969aa4;
+  padding-bottom:.34em;border-bottom:1px solid currentColor}
 .pola .bd{position:absolute;left:8%;right:8%;top:21%;bottom:19%;overflow:hidden;
   display:flex;flex-direction:column;justify-content:center;text-align:center;
   font-family:"XMasKai",-apple-system,"PingFang SC",serif;font-size:var(--tfs);
