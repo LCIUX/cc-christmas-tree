@@ -2638,19 +2638,24 @@ function polaGeom(it, boxW, boxH){
    aspect-ratio:1/.82），拿一个当另一个用就会算错它伸进纸里有多深。
    按"旋转后的外接框"算：贴纸是绕自己中心转的，只看 left/top 不知道它最后占多大——
    旧版因此既被瓦片 overflow:hidden 切掉一截（他说的"被挡住挡死"），又会压住正文。
-   **只沿上边贴**（他 2026-12-12："贴纸只允许在卡片的上方"）：中心压在上边缘上，
-   向上探出 oh（≤ 格子 16px 留白，所以既不会被裁、也伸不到邻格底下被后面的瓦片盖住），
-   向下占 bh-oh；定尺让最长的角度（58°/128°，bh≈0.21cw）也停在正文上沿之前。 */
+   **只沿上边贴，而且一大半要悬在纸外**（他 2026-12-12"贴纸只允许在卡片的上方"，
+   2026-12-13 又追一句"贴纸都往上一点，太下了现在"）：上探量封顶按纸高算（0.17·ch ≈ 26px，
+   够吃掉格子 13.5px + 邻格 16px 的空隙，伸过去也不会被裁），纸里至少留 11px 才像贴在纸上。 */
 function tapeCSS(h, cw, ch){
   const ang = POLA_ANG[(h >>> 3) & 7];
   const pair = POLA_TAPES[(h >>> 9) % POLA_TAPES.length];
-  const w = Math.max(12, Math.round(cw * 0.20)), t = Math.max(5, Math.round(cw * 0.075));
+  const w = Math.max(12, Math.round(cw * 0.17)), t = Math.max(5, Math.round(cw * 0.068));
+  const chh = ch || (cw / POLA_AR);
   const rad = ang * Math.PI / 180;
   const bw = w * Math.abs(Math.cos(rad)) + t * Math.abs(Math.sin(rad));
   const bh = w * Math.abs(Math.sin(rad)) + t * Math.abs(Math.cos(rad));
-  const oh = Math.min(12, Math.round(Math.min(cw, ch || (cw / POLA_AR)) * 0.08));
-  const cx = Math.min(POLA_LANE[(h >>> 12) & 3] * cw, cw + oh - bw / 2);
-  return 'left:' + (cx - w / 2).toFixed(1) + 'px;top:' + (bh / 2 - oh - t / 2).toFixed(1) + 'px;' +
+  /* 探出纸边多少：让他说的"往上一点"有个下限——条子至少有一半悬在纸外，
+     但纸里仍留 ≥11px（不留就等于飘着，不像贴在纸上）。竖着的那几张最长（bh≈36），
+     上探封顶按纸高算（0.17·ch），留出格子 13.5px + 邻格 16px 的空隙，伸过去也不会被裁。 */
+  const up = Math.max(bh * 0.55, Math.min(bh - 11, chh * 0.17));
+  const cy = bh / 2 - up;
+  const cx = Math.min(POLA_LANE[(h >>> 12) & 3] * cw, cw + (bw - w) / 2);
+  return 'left:' + (cx - w / 2).toFixed(1) + 'px;top:' + (cy - t / 2).toFixed(1) + 'px;' +
          'width:' + w + 'px;height:' + t + 'px;transform:rotate(' + ang + 'deg);' +
          'background:linear-gradient(180deg,' + pair[0] + ',' + pair[1] + ')';
 }
