@@ -733,11 +733,12 @@ html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-
   display:flex;flex-direction:column;justify-content:center;text-align:center;
   font-family:"XMasKai",-apple-system,"PingFang SC",serif;font-size:var(--tfs);
   line-height:1.62;letter-spacing:.02em;color:#111318}
-/* 胶带做成参考图那种**半透明小旗**：上沿一串锯齿（撕口），另一端收成一个尖。
-   clip-path 会把投影一起裁掉，所以不再写 box-shadow——边缘的亮暗靠渐变本身。 */
-.pola .tp{position:absolute;opacity:.8;
-  clip-path:polygon(0% 15%, 9% 3%, 18% 15%, 27% 3%, 36% 15%, 45% 3%, 54% 15%, 63% 3%, 72% 15%,
-                    100% 50%, 72% 85%, 0% 85%)}
+/* 胶带 = **一条长方形带子，两头的短边是小锯齿**（撕开的口），上下两条长边是直的，整体比较透明。
+   每头 3 个齿、向内咬 12% 宽 = 14 个顶点。clip-path 会把投影一起裁掉，所以不写 box-shadow。 */
+.pola .tp{position:absolute;opacity:.85;
+  clip-path:polygon(0% 0%, 100% 0%,
+                    88% 16.7%, 100% 33.3%, 88% 50%, 100% 66.7%, 88% 83.3%, 100% 100%,
+                    0% 100%, 12% 83.3%, 0% 66.7%, 12% 50%, 0% 33.3%, 12% 16.7%)}
 /* 点开之后的信纸：和瓦片上那张是同一张纸（同 hash → 同倾斜同贴纸），只是拉长到能读完整段。
    外层 pointer-events:none、纸身 auto —— 点在纸上不关窗（要能滚），点在纸外落回 #wall 走原来的关闭。
    body 是 touch-action:none（:78），滚动区必须自己写回 auto，否则手指划不动。 */
@@ -2623,15 +2624,16 @@ const POLA_SHRINK = 0.85;                 // [v2.86] 纸占格子的比例（0.9
 const POLA_ANG = [-5, 22, 58, 90, 128, -32, 66, 104];
 /* 贴纸。**只许出现在卡片上方**（他 2026-12-12 定的），所以一律沿上边贴：中心压在上边缘上，
    向上探出 oh、向下伸进纸里 bh-oh。角度决定它看起来是横着、斜压角还是竖着挂下来。 */
-const POLA_LANE = [0.50, 0.65, 0.80, 0.93];   // 左边那半是日期的位置，lane 从 0.50 起
-/* 颜色保持他要的"每张可以不一样"，但都换成参考图那种**透光**的淡彩：
+const POLA_LANE = [0.55, 0.68, 0.81, 0.93];   // 左边那半是日期的位置，lane 从 0.55 起（带子加长了，让开日期）
+/* 颜色保持他要的"每张可以不一样"，但都换成参考图那种**透光**的淡彩，
+   而且他 2026-12-13 说"比较透明的"→ 透明度再降一档（.52/.34，元素本身还有 opacity .85）。
    压在暗背景上偏蓝、压在白纸上接近本白，同一支颜色自己就会变。 */
-const POLA_TAPES = [['rgba(196,222,246,.74)', 'rgba(168,200,232,.52)'],   // 淡蓝（参考图那支）
-                    ['rgba(246,228,176,.74)', 'rgba(224,204,150,.52)'],   // 淡黄
-                    ['rgba(248,200,212,.74)', 'rgba(228,176,192,.52)'],   // 淡粉
-                    ['rgba(198,236,214,.74)', 'rgba(168,214,188,.52)'],   // 薄荷
-                    ['rgba(240,238,232,.74)', 'rgba(214,210,200,.52)'],   // 米白
-                    ['rgba(216,204,240,.74)', 'rgba(188,174,220,.52)']];  // 淡紫
+const POLA_TAPES = [['rgba(196,222,246,.52)', 'rgba(168,200,232,.34)'],   // 淡蓝（参考图那支）
+                    ['rgba(246,228,176,.52)', 'rgba(224,204,150,.34)'],   // 淡黄
+                    ['rgba(248,200,212,.52)', 'rgba(228,176,192,.34)'],   // 淡粉
+                    ['rgba(198,236,214,.52)', 'rgba(168,214,188,.34)'],   // 薄荷
+                    ['rgba(240,238,232,.52)', 'rgba(214,210,200,.34)'],   // 米白
+                    ['rgba(216,204,240,.52)', 'rgba(188,174,220,.34)']];  // 淡紫
 function polaGeom(it, boxW, boxH){
   const cw = Math.round(Math.min(boxW * POLA_SHRINK, boxH * POLA_SHRINK * POLA_AR));
   const ch = Math.round(cw / POLA_AR);
@@ -2646,13 +2648,13 @@ function polaGeom(it, boxW, boxH){
    做法：把条子旋转后的**外接框中心**放在纸的上边缘上（top = -t/2），于是上下各占 bh/2。
    必须按外接框算：贴纸是绕自己中心转的，只看 left/top 不知道它最后占多大——
    旧版因此既被瓦片 overflow:hidden 切掉一截（"被挡住挡死"），又会压住正文。
-   上探 bh/2 最多约 18px，落在"纸顶→瓦片顶 13.5px 内缩 + 16px 列间距"的空隙里，
+   上探 bh/2 最多约 22px，落在"纸顶→瓦片顶 13.5px 内缩 + 16px 列间距"的空隙里，
    而同一列上面那块是前一个兄弟节点、绘制在下 → 看得见也不会被裁。
    与纸高无关，所以不再需要 ch 参数。 */
 function tapeCSS(h, cw){
   const ang = POLA_ANG[(h >>> 3) & 7];
   const pair = POLA_TAPES[(h >>> 9) % POLA_TAPES.length];
-  const w = Math.max(14, Math.round(cw * 0.20)), t = Math.max(8, Math.round(cw * 0.12));
+  const w = Math.max(16, Math.round(cw * 0.22)), t = Math.max(8, Math.round(cw * 0.10));
   const rad = ang * Math.PI / 180;
   const bw = w * Math.abs(Math.cos(rad)) + t * Math.abs(Math.sin(rad));
   const cx = Math.min(POLA_LANE[(h >>> 12) & 3] * cw, cw + (bw - w) / 2);
