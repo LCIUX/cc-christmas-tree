@@ -721,7 +721,7 @@ html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-
    → 所有人看到同一面墙，刷新不会换姿势（和云海轮播同一个道理）。
    几何来自他给的参考图实测：卡 aspect 1.31（532×405）、带 = 上 18% / 文 62% / 下 20%、
    卡片只占瓦片 0.9（留一圈缝）。字号用卡宽的百分比，所以屏幕越大字越大，不用另写媒体查询。 */
-#wall .tile.txt .in{background:none}
+#wall .tile.txt .in{background:none;overflow:visible}
 .pola{position:absolute;left:50%;top:50%;width:var(--pw);height:var(--ph);
   transform:translate(-50%,-50%) rotate(var(--rot,0deg));
   background:#fdfdff;border-radius:6px;
@@ -729,7 +729,7 @@ html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-
 .pola .dt{position:absolute;left:8%;top:9%;transform:translateY(-50%);white-space:nowrap;
   font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
   font-size:var(--pfs);letter-spacing:.02em;color:#969aa4}
-.pola .bd{position:absolute;left:8%;right:8%;top:17%;bottom:19%;overflow:hidden;
+.pola .bd{position:absolute;left:8%;right:8%;top:21%;bottom:19%;overflow:hidden;
   font-family:"XMasKai",-apple-system,"PingFang SC",serif;font-size:var(--tfs);
   line-height:1.62;letter-spacing:.02em;color:#111318;text-align:left}
 .pola .tp{position:absolute;border-radius:1px;opacity:.94;
@@ -2614,8 +2614,10 @@ const hash32 = (s) => {
   return h >>> 0;
 };
 const POLA_AR = 1.31;                     // 参考图实测 532×405
+const POLA_SHRINK = 0.85;                 // [v2.86] 纸占格子的比例（0.90→0.85，他说"再小一点点"）
 const POLA_ANG = [-5, 22, 58, 90, 128, -32, 66, 104];
-const POLA_COR = ['tl', 'tr', 'tl', 'bl', 'tr', 'tl'];
+/* 斜着贴时可选的三个角。**没有左上角**——那是日期的位置。 */
+const POLA_COR = ['tr', 'br', 'bl'];
 const POLA_TAPES = [['rgba(158,201,236,.95)', 'rgba(120,168,214,.95)'],   // 蓝
                     ['rgba(245,206,86,.95)', 'rgba(224,178,52,.95)'],     // 黄
                     ['rgba(248,170,186,.95)', 'rgba(228,140,160,.95)'],   // 粉
@@ -2623,7 +2625,7 @@ const POLA_TAPES = [['rgba(158,201,236,.95)', 'rgba(120,168,214,.95)'],   // 蓝
                     ['rgba(234,228,215,.95)', 'rgba(206,198,180,.95)'],   // 米白
                     ['rgba(203,184,231,.95)', 'rgba(172,150,208,.95)']];  // 淡紫
 function polaGeom(it, boxW, boxH){
-  const cw = Math.round(Math.min(boxW * 0.90, boxH * 0.90 * POLA_AR));
+  const cw = Math.round(Math.min(boxW * POLA_SHRINK, boxH * POLA_SHRINK * POLA_AR));
   const ch = Math.round(cw / POLA_AR);
   const h = hash32(it.key || String(it.id || ''));
   return { cw, ch, h,
@@ -2631,16 +2633,38 @@ function polaGeom(it, boxW, boxH){
            pfs: Math.max(10, Math.round(cw * 0.050)),           // 日期比正文小一档
            tfs: Math.max(11, Math.round(cw * 0.058)) };
 }
-function tapeCSS(h, cw){
+/* 贴纸。ch 必须传**这一块纸自己的高度**：瓦片态是 cw/1.31，点开态是 0.82·cw（CSS 的
+   aspect-ratio:1/.82），拿一个当另一个用，贴在下边的就会跑到纸外面去。
+   定位按"旋转后的外接框"算，不是按条子本身的框算——贴纸是绕自己中心转的，
+   90°/128° 那种角度一转就横过来或立起来，光看 left/top 不知道它最后占多大，
+   于是旧版既会被瓦片 overflow:hidden 切掉一截（他说的"被挡住挡死"），又会压住正文。
+   规则：**条子贴着纸边/纸角探出去一点**（oh ≤ 格子留白，所以既不会被裁、也伸不到邻格底下去），
+   横的就贴上/下边，竖的就贴左/右边，斜的就压角——这样它伸进纸里的只有短的那一维。 */
+function tapeCSS(h, cw, ch){
   const ang = POLA_ANG[(h >>> 3) & 7];
-  const cor = POLA_COR[(h >>> 6) % POLA_COR.length];
   const pair = POLA_TAPES[(h >>> 9) % POLA_TAPES.length];
-  const w = Math.max(14, Math.round(cw * 0.26)), t = Math.max(6, Math.round(cw * 0.10));
-  const ox = -Math.round(w * 0.28), oy = -Math.round(t * 0.40);
-  const pos = cor === 'tl' ? 'left:' + ox + 'px;top:' + oy + 'px'
-          : cor === 'tr' ? 'right:' + ox + 'px;top:' + oy + 'px'
-          : 'left:' + ox + 'px;bottom:' + oy + 'px';
-  return pos + ';width:' + w + 'px;height:' + t + 'px;transform:rotate(' + ang + 'deg);' +
+  const w = Math.max(12, Math.round(cw * 0.22)), t = Math.max(5, Math.round(cw * 0.08));
+  const chh = ch || (cw / POLA_AR);
+  const rad = ang * Math.PI / 180;
+  const a = Math.abs(Math.cos(rad)), b = Math.abs(Math.sin(rad));
+  const bw = w * a + t * b, bh = w * b + t * a;                 // 旋转后的外接框
+  const oh = Math.min(10, Math.round(Math.min(cw, chh) * 0.06)); // 探出纸边的量
+  const r = (h >>> 12) & 3;
+  const flip = (h >>> 17) & 1;
+  let cx, cy;
+  if (a >= 2 * b){                                              // 几乎横着
+    cx = Math.min(Math.max([0.55, 0.72, 0.40, 0.86][r] * cw, bw / 2 - oh), cw - bw / 2 + oh);
+    cy = flip ? chh - bh / 2 + oh : bh / 2 - oh;
+  } else if (b >= 2 * a){                                       // 几乎竖着
+    cy = Math.min(Math.max([0.34, 0.50, 0.66, 0.42][r] * chh, bh / 2 - oh), chh - bh / 2 + oh);
+    cx = flip ? cw - bw / 2 + oh : bw / 2 - oh;
+  } else {                                                      // 斜的 → 压角
+    const cor = POLA_COR[r % POLA_COR.length];
+    cx = cor[1] === 'r' ? cw - bw / 2 + oh : bw / 2 - oh;
+    cy = cor[0] === 'b' ? chh - bh / 2 + oh : bh / 2 - oh;
+  }
+  return 'left:' + (cx - w / 2).toFixed(1) + 'px;top:' + (cy - t / 2).toFixed(1) + 'px;' +
+         'width:' + w + 'px;height:' + t + 'px;transform:rotate(' + ang + 'deg);' +
          'background:linear-gradient(180deg,' + pair[0] + ',' + pair[1] + ')';
 }
 /* 造一张纸（瓦片与展开态共用，保证"取下来还是那张纸"） */
@@ -2655,7 +2679,7 @@ function polaEl(it, g){
   const dt = document.createElement('span'); dt.className = 'dt'; dt.textContent = it.date || '';
   const bd = document.createElement('div'); bd.className = 'bd'; bd.textContent = it.text || '';
   const tp = document.createElement('span'); tp.className = 'tp';
-  tp.style.cssText = tapeCSS(g.h, g.cw);                 // cssText 里只有我们自己算出来的数值
+  tp.style.cssText = tapeCSS(g.h, g.cw, g.ch);              // cssText 里只有我们自己算出来的数值
   el.appendChild(dt); el.appendChild(bd); el.appendChild(tp);
   return el;
 }
@@ -2885,16 +2909,21 @@ function wallFocus(tile){
     const pola = box.querySelector('.pap .pola');
     const dt = pola && pola.querySelector('.dt'), bd = pola && pola.querySelector('.bd');
     const tp = pola && pola.querySelector('.tp');
+    const g = polaGeom(it, Math.min(430, W * 0.84), H * 0.8);
     if (pola){
-      const g = polaGeom(it, Math.min(430, W * 0.84), H * 0.8);
       pola.style.setProperty('--rot', g.rot + 'deg');
       pola.style.setProperty('--pfs', g.pfs + 'px');
-      if (tp) tp.style.cssText = tapeCSS(g.h, Math.min(430, W * 0.84));
     }
     if (dt) dt.textContent = it.date || '';
     if (bd){ bd.textContent = it.text || ''; bd.scrollTop = 0; }
     WALL.focus = tile;
-    box.classList.add('tx'); box.classList.add('on'); wallEl.classList.add('dim');
+    box.classList.add('tx'); box.classList.add('on');
+    /* 贴纸按**这块纸真正铺出来的尺寸**定位（.pap 的宽度是 min(84%,430px)，
+       从 W 反推不出来），所以要等它挂上 .on 之后再量——这一次强制回流换一张不被裁的贴纸，值。 */
+    if (pola && tp){
+      const pw = pola.offsetWidth || Math.min(430, W * 0.84);
+      tp.style.cssText = tapeCSS(g.h, pw, pola.offsetHeight || pw / POLA_AR);
+    } wallEl.classList.add('dim');
     setWallActive(null);
     return;
   }
