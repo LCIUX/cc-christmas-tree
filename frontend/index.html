@@ -744,7 +744,7 @@ html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-
   width:min(84%,430px);aspect-ratio:1/.82;height:auto;pointer-events:auto;
   box-shadow:0 34px 90px -26px rgba(0,0,0,.9),0 0 0 1px rgba(255,222,164,.30)}
 #wfocus .pap .dt{top:8%;font-size:clamp(11px,1vw,14px)}
-#wfocus .pap .bd{top:15%;bottom:7%;overflow:auto;overscroll-behavior:contain;touch-action:auto;
+#wfocus .pap .bd{top:26%;bottom:7%;overflow:auto;overscroll-behavior:contain;touch-action:auto;
   -webkit-overflow-scrolling:touch;scrollbar-width:none;line-height:1.95;
   font-size:clamp(14px,1.35vw,17px)}
 #wfocus .pap .bd::-webkit-scrollbar{display:none}
@@ -2616,8 +2616,9 @@ const hash32 = (s) => {
 const POLA_AR = 1.31;                     // 参考图实测 532×405
 const POLA_SHRINK = 0.85;                 // [v2.86] 纸占格子的比例（0.90→0.85，他说"再小一点点"）
 const POLA_ANG = [-5, 22, 58, 90, 128, -32, 66, 104];
-/* 斜着贴时可选的三个角。**没有左上角**——那是日期的位置。 */
-const POLA_COR = ['tr', 'br', 'bl'];
+/* 贴纸。**只许出现在卡片上方**（他 2026-12-12 定的），所以一律沿上边贴：中心压在上边缘上，
+   向上探出 oh、向下伸进纸里 bh-oh。角度决定它看起来是横着、斜压角还是竖着挂下来。 */
+const POLA_LANE = [0.50, 0.65, 0.80, 0.93];   // 左边那半是日期的位置，lane 从 0.50 起
 const POLA_TAPES = [['rgba(158,201,236,.95)', 'rgba(120,168,214,.95)'],   // 蓝
                     ['rgba(245,206,86,.95)', 'rgba(224,178,52,.95)'],     // 黄
                     ['rgba(248,170,186,.95)', 'rgba(228,140,160,.95)'],   // 粉
@@ -2633,37 +2634,23 @@ function polaGeom(it, boxW, boxH){
            pfs: Math.max(10, Math.round(cw * 0.050)),           // 日期比正文小一档
            tfs: Math.max(11, Math.round(cw * 0.058)) };
 }
-/* 贴纸。ch 必须传**这一块纸自己的高度**：瓦片态是 cw/1.31，点开态是 0.82·cw（CSS 的
-   aspect-ratio:1/.82），拿一个当另一个用，贴在下边的就会跑到纸外面去。
-   定位按"旋转后的外接框"算，不是按条子本身的框算——贴纸是绕自己中心转的，
-   90°/128° 那种角度一转就横过来或立起来，光看 left/top 不知道它最后占多大，
-   于是旧版既会被瓦片 overflow:hidden 切掉一截（他说的"被挡住挡死"），又会压住正文。
-   规则：**条子贴着纸边/纸角探出去一点**（oh ≤ 格子留白，所以既不会被裁、也伸不到邻格底下去），
-   横的就贴上/下边，竖的就贴左/右边，斜的就压角——这样它伸进纸里的只有短的那一维。 */
+/* 贴纸定位。ch 必须传**这一块纸自己的高度**：瓦片态是 cw/1.31，点开态是 0.82·cw（CSS 的
+   aspect-ratio:1/.82），拿一个当另一个用就会算错它伸进纸里有多深。
+   按"旋转后的外接框"算：贴纸是绕自己中心转的，只看 left/top 不知道它最后占多大——
+   旧版因此既被瓦片 overflow:hidden 切掉一截（他说的"被挡住挡死"），又会压住正文。
+   **只沿上边贴**（他 2026-12-12："贴纸只允许在卡片的上方"）：中心压在上边缘上，
+   向上探出 oh（≤ 格子 16px 留白，所以既不会被裁、也伸不到邻格底下被后面的瓦片盖住），
+   向下占 bh-oh；定尺让最长的角度（58°/128°，bh≈0.21cw）也停在正文上沿之前。 */
 function tapeCSS(h, cw, ch){
   const ang = POLA_ANG[(h >>> 3) & 7];
   const pair = POLA_TAPES[(h >>> 9) % POLA_TAPES.length];
-  const w = Math.max(12, Math.round(cw * 0.22)), t = Math.max(5, Math.round(cw * 0.08));
-  const chh = ch || (cw / POLA_AR);
+  const w = Math.max(12, Math.round(cw * 0.20)), t = Math.max(5, Math.round(cw * 0.075));
   const rad = ang * Math.PI / 180;
-  const a = Math.abs(Math.cos(rad)), b = Math.abs(Math.sin(rad));
-  const bw = w * a + t * b, bh = w * b + t * a;                 // 旋转后的外接框
-  const oh = Math.min(10, Math.round(Math.min(cw, chh) * 0.06)); // 探出纸边的量
-  const r = (h >>> 12) & 3;
-  const flip = (h >>> 17) & 1;
-  let cx, cy;
-  if (a >= 2 * b){                                              // 几乎横着
-    cx = Math.min(Math.max([0.55, 0.72, 0.40, 0.86][r] * cw, bw / 2 - oh), cw - bw / 2 + oh);
-    cy = flip ? chh - bh / 2 + oh : bh / 2 - oh;
-  } else if (b >= 2 * a){                                       // 几乎竖着
-    cy = Math.min(Math.max([0.34, 0.50, 0.66, 0.42][r] * chh, bh / 2 - oh), chh - bh / 2 + oh);
-    cx = flip ? cw - bw / 2 + oh : bw / 2 - oh;
-  } else {                                                      // 斜的 → 压角
-    const cor = POLA_COR[r % POLA_COR.length];
-    cx = cor[1] === 'r' ? cw - bw / 2 + oh : bw / 2 - oh;
-    cy = cor[0] === 'b' ? chh - bh / 2 + oh : bh / 2 - oh;
-  }
-  return 'left:' + (cx - w / 2).toFixed(1) + 'px;top:' + (cy - t / 2).toFixed(1) + 'px;' +
+  const bw = w * Math.abs(Math.cos(rad)) + t * Math.abs(Math.sin(rad));
+  const bh = w * Math.abs(Math.sin(rad)) + t * Math.abs(Math.cos(rad));
+  const oh = Math.min(12, Math.round(Math.min(cw, ch || (cw / POLA_AR)) * 0.08));
+  const cx = Math.min(POLA_LANE[(h >>> 12) & 3] * cw, cw + oh - bw / 2);
+  return 'left:' + (cx - w / 2).toFixed(1) + 'px;top:' + (bh / 2 - oh - t / 2).toFixed(1) + 'px;' +
          'width:' + w + 'px;height:' + t + 'px;transform:rotate(' + ang + 'deg);' +
          'background:linear-gradient(180deg,' + pair[0] + ',' + pair[1] + ')';
 }
