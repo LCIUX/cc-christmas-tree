@@ -715,6 +715,41 @@ html.touch.landsc #wfocus{left:34%}
 html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-maxh,84vh)}
 #wfocus .cap{font:600 14px/1.2 "XMasFlower",-apple-system,"PingFang SC",sans-serif;letter-spacing:.08em;
   color:rgba(255,243,230,.74);text-shadow:0 1px 8px rgba(0,0,0,.6)}
+/* ================== [v2.86] 墙上的文字卡（拍立得框） ==================
+   样式口径是用户逐轮定下的（2026-12-12）：白卡、**不要内框**、正文黑 #111318、
+   日期中灰且比正文小、贴纸**每张都要有**，而贴纸的角度/颜色/贴哪个角由 hash 定死
+   → 所有人看到同一面墙，刷新不会换姿势（和云海轮播同一个道理）。
+   几何来自他给的参考图实测：卡 aspect 1.31（532×405）、带 = 上 18% / 文 62% / 下 20%、
+   卡片只占瓦片 0.9（留一圈缝）。字号用卡宽的百分比，所以屏幕越大字越大，不用另写媒体查询。 */
+#wall .tile.txt .in{background:none}
+.pola{position:absolute;left:50%;top:50%;width:var(--pw);height:var(--ph);
+  transform:translate(-50%,-50%) rotate(var(--rot,0deg));
+  background:#fdfdff;border-radius:6px;
+  box-shadow:0 12px 26px -10px rgba(0,0,0,.72),0 1px 0 rgba(255,255,255,.08)}
+.pola .dt{position:absolute;left:8%;top:9%;transform:translateY(-50%);white-space:nowrap;
+  font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  font-size:var(--pfs);letter-spacing:.02em;color:#969aa4}
+.pola .bd{position:absolute;left:8%;right:8%;top:17%;bottom:19%;overflow:hidden;
+  font-family:"XMasKai",-apple-system,"PingFang SC",serif;font-size:var(--tfs);
+  line-height:1.62;letter-spacing:.02em;color:#111318;text-align:left}
+.pola .tp{position:absolute;border-radius:1px;opacity:.94;
+  clip-path:polygon(0 14%,100% 0,100% 86%,0 100%);box-shadow:0 1px 4px rgba(0,0,0,.26)}
+/* 点开之后的信纸：和瓦片上那张是同一张纸（同 hash → 同倾斜同贴纸），只是拉长到能读完整段。
+   外层 pointer-events:none、纸身 auto —— 点在纸上不关窗（要能滚），点在纸外落回 #wall 走原来的关闭。
+   body 是 touch-action:none（:78），滚动区必须自己写回 auto，否则手指划不动。 */
+#wfocus .pap{position:absolute;inset:0;display:none;place-items:center;pointer-events:none}
+#wfocus.tx .pap{display:grid}
+#wfocus.tx .pic{display:none}
+#wfocus .pap .pola{position:relative;left:auto;top:auto;transform:rotate(var(--rot,0deg));
+  width:min(84%,430px);aspect-ratio:1/.82;height:auto;pointer-events:auto;
+  box-shadow:0 34px 90px -26px rgba(0,0,0,.9),0 0 0 1px rgba(255,222,164,.30)}
+#wfocus .pap .dt{top:8%;font-size:clamp(11px,1vw,14px)}
+#wfocus .pap .bd{top:15%;bottom:7%;overflow:auto;overscroll-behavior:contain;touch-action:auto;
+  -webkit-overflow-scrolling:touch;scrollbar-width:none;line-height:1.95;
+  font-size:clamp(14px,1.35vw,17px)}
+#wfocus .pap .bd::-webkit-scrollbar{display:none}
+html.touch #wfocus .pap .pola{width:min(90%,360px)}
+@media (prefers-reduced-motion:reduce){.pola,#wfocus .pap .pola{transition:none}}
 </style>
 </head>
 <body>
@@ -922,7 +957,8 @@ html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-
 </div>
 
 <div id="wall" aria-hidden="true"><div class="stage"><div class="plane"></div></div></div>
-<div id="wfocus" aria-hidden="true"><figure class="pic"><img alt=""><figcaption class="cap"></figcaption></figure></div>
+<div id="wfocus" aria-hidden="true"><figure class="pic"><img alt=""><figcaption class="cap"></figcaption></figure><!-- [v2.86] 文字卡的展开态：一张拉长的信纸，全文在里面滚
+     （内容由 wallFocus 用 textContent 写入 —— 陌生人写的东西绝不允许当 HTML 解析） --><div class="pap"><div class="pola"><span class="dt"></span><div class="bd"></div><span class="tp"></span></div></div></div>
 
 <!-- [v2.85] 只给 content.js 升版本号（这次只有它变了）；tree-gl.js 一个字节没动，
      升它的 query 等于让所有老访客白下一遍那张最大的 JS。 -->
@@ -1296,6 +1332,7 @@ function afterGL(){
   if (MODE.ready) applyText();
   pushPhotos();
   ROTA.start();                      // [轮播] 照片进了显存之后才开：没图可换就没必要起定时器
+  TXW.start();                       // [v2.86] 文字上墙：开池子 + 轮询（拿不到接口就是一张都不加）
   morphTick(0);                      // 当帧就把所有 uniform 刷一遍，别等下一帧
 }
 function glTick(now, dt){
@@ -1766,6 +1803,91 @@ const ROTA = (() => {
 
 })();
 
+/* ================== [v2.86] 访客祝福 → 第三页那面墙 ==================
+   与云海轮播（ROTA）是两套东西：云海那张池子只管**图片**，这里管**文字**。
+   文字不进 GL（粒子的 setText 一生只能装一句话、且字体是 85KB 子集，陌生人写的字必缺），
+   它直接做成 DOM 墙里的拍立得文字卡，点开读全文。
+   降级与 ROTA 同理：拿不到接口 / 后端没起 / ?notext=1 → 池子空 → 墙与今天一字不差。 */
+const TXW = (() => {
+  const API = (Q.get('api') || X.apiBase || '/api').replace(/\/+$/, '');
+  const OFF = Q.get('notext') !== null || X.textWall === false;
+  const PAGE = 100, MAX = 300, POLL = 5 * 60 * 1000;
+  let pool = [], sig = '', timer = 0, started = false, fetching = false, pend = 0;
+
+  async function pull(){
+    if (OFF || fetching) return;
+    fetching = true;
+    try {
+      const got = [];
+      let before = null;
+      for (let p = 0; p < MAX / PAGE; p++){
+        const u = API + '/submissions?limit=' + PAGE + '&kind=text' +
+                  (before ? '&before=' + before : '') + '&_=' + Date.now();
+        const r = await fetch(u, { headers: { accept: 'application/json' }, cache: 'no-store' });
+        if (!r.ok) break;
+        const j = await r.json();
+        const rows = (j && j.data) || [];
+        for (const row of rows){
+          const t = row && row.text;
+          if (!t) continue;
+          got.push({ txt: true, key: 'txt:' + row.id, id: row.id, text: String(t),
+                     date: String(row.created_at || '').slice(0, 10).replace(/-/g, '.') });
+        }
+        const nx = j && j.meta && j.meta.next_before;
+        if (!nx || rows.length < PAGE) break;
+        before = nx;
+      }
+      const ns = got.map((g) => g.key).join(',');
+      pool = got;
+      if (ns !== sig){ sig = ns; touch(); }              // 内容真变了才重排 DOM
+    } catch (_){ /* 没有后端就一张文字卡都不加 */ }
+    finally { fetching = false; }
+  }
+  /* 刚送出的那句：不等轮询，当场进池子（用户："立刻出现"）。 */
+  function announce(o){
+    if (OFF || !o || !o.text) return;
+    const key = 'txt:' + o.id;
+    const it = { txt: true, key, id: o.id, text: String(o.text),
+                 date: o.date || String(new Date().toISOString()).slice(0, 10).replace(/-/g, '.') };
+    const at = pool.findIndex((x) => x.key === key);
+    if (at >= 0) pool[at] = it; else pool.unshift(it);
+    sig = pool.map((x) => x.key).join(',');
+    touch();
+  }
+  function touch(){ if (started && WALL.built) schedule(); }
+  function schedule(){
+    if (pend) return;
+    pend = setTimeout(() => { pend = 0; rebuild(); }, 320);
+  }
+  /* 重建整面墙会重造所有瓦片与轨道 → 不接回去的话，每 5 分钟拉一次新祝福，
+     墙就"跳"回初始相位。所以记下旧相位、按新的 copyH 取模还原（重建只换内容不换节奏）。 */
+  function rebuild(){
+    if (WALL.focus) { schedule(); return; }              // 正放大着，等人关掉再重排
+    const old = WALL.offsets.slice();
+    wallBuild(true);
+    for (let c = 0; c < WALL.offsets.length; c++){
+      const ch = WALL.copyH[c] || 1;
+      let v = (old[c] === undefined ? WALL.offsets[c] : old[c]) % ch;
+      if (v < 0) v += ch;
+      WALL.offsets[c] = v;
+    }
+  }
+  function start(){
+    if (OFF || started) return;
+    started = true;
+    timer = setInterval(pull, POLL);
+    pull();
+  }
+  return { start, announce, pull,
+           ok: () => !OFF, size: () => pool.length,
+           at: (i) => pool[i],
+           /* 给墙用：整份池子（新→旧），wallBuild 按列切片穿插 */
+           list: () => (OFF ? [] : pool),
+           _t: { set: (v) => { pool = v.slice(); sig = pool.map((x) => x.key).join(','); },
+                 rebuild, get started_(){ return started; } } };
+})();
+
+
 /* 放大着的照片在屏幕上的框：绘制与命中**必须同一个口径**，否则点得着的地方画的是别的东西。
    宽度取屏幕的 0.78（封顶 330）；上一版乘 1.55 会胖到 446 > 390 屏宽，照片左右各被切掉一截。 */
 /* 放大的盒子：横图吃满宽、竖图吃满高，**永远按原图比例算，一律不裁切**。
@@ -1982,7 +2104,7 @@ let pointerWorks = false;
 const IN = { pointer:0, touch:0, mouse:0 };      // __dbg.in：哪条路真的收到过事件
 /* [v2.85] 命中区加 #topbar（#upl 与 #upanel 都在它里面，一条覆盖全盖）。
    规则不变：落在玻璃控件里的指针绝不进轨道——否则点一下上传键会把树转走。 */
-const isUI = (t)=> !!(t && t.closest && t.closest('#topbar, #dock, #wall'));
+const isUI = (t)=> !!(t && t.closest && t.closest('#topbar, #dock, #wall, #wfocus'));
 
 /* [v2.8] CSS 旋转兜底时把视口坐标换回页面逻辑坐标（body 顺时针 90°，见上方 rotl CSS）：
    逻辑 x 轴 = 物理 y 轴向下，逻辑 y 轴 = 物理 x 轴向左 → (x,y) → (y, VW−x)。 */
@@ -2477,6 +2599,66 @@ const WALL = {
   tilt:2,                         // [v2.33] 整面墙在屏幕平面内顺时针倾斜的角度（deg，正=顺时针）
   focus:null                      // [v2.11] 正在放大的那张（瓦片元素），null = 没放大
 };
+/* ================== [v2.86] 文字卡（墙上的拍立得） ==================
+   两个都必须记住的点：
+   ① 倾斜角与贴纸参数**全部来自 hash(key)**，不用 Math.random —— 否则每人看到的墙都不一样，
+      而且每次重建 DOM 纸就换个姿势。取高位一定要 `>>>`（无符号）：`>>` 在 h ≥ 2³¹ 时是负数，
+      拿来当数组下标会静默变 undefined（我在样张里就这么炸过一次）。
+   ② 文本一律 textContent 写入。全站零 innerHTML 是既有事实，别为了省事破掉它。 */
+const hash32 = (s) => {
+  let h = 0x811c9dc5;
+  for (let k = 0; k < s.length; k++){
+    h ^= s.charCodeAt(k);
+    h = (h + (h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24)) >>> 0;
+  }
+  return h >>> 0;
+};
+const POLA_AR = 1.31;                     // 参考图实测 532×405
+const POLA_ANG = [-5, 22, 58, 90, 128, -32, 66, 104];
+const POLA_COR = ['tl', 'tr', 'tl', 'bl', 'tr', 'tl'];
+const POLA_TAPES = [['rgba(158,201,236,.95)', 'rgba(120,168,214,.95)'],   // 蓝
+                    ['rgba(245,206,86,.95)', 'rgba(224,178,52,.95)'],     // 黄
+                    ['rgba(248,170,186,.95)', 'rgba(228,140,160,.95)'],   // 粉
+                    ['rgba(186,228,199,.95)', 'rgba(150,204,168,.95)'],   // 薄荷
+                    ['rgba(234,228,215,.95)', 'rgba(206,198,180,.95)'],   // 米白
+                    ['rgba(203,184,231,.95)', 'rgba(172,150,208,.95)']];  // 淡紫
+function polaGeom(it, boxW, boxH){
+  const cw = Math.round(Math.min(boxW * 0.90, boxH * 0.90 * POLA_AR));
+  const ch = Math.round(cw / POLA_AR);
+  const h = hash32(it.key || String(it.id || ''));
+  return { cw, ch, h,
+           rot: ((((h >>> 7) % 401) - 200) / 100).toFixed(2),   // −2°…+2°
+           pfs: Math.max(10, Math.round(cw * 0.050)),           // 日期比正文小一档
+           tfs: Math.max(11, Math.round(cw * 0.058)) };
+}
+function tapeCSS(h, cw){
+  const ang = POLA_ANG[(h >>> 3) & 7];
+  const cor = POLA_COR[(h >>> 6) % POLA_COR.length];
+  const pair = POLA_TAPES[(h >>> 9) % POLA_TAPES.length];
+  const w = Math.max(14, Math.round(cw * 0.26)), t = Math.max(6, Math.round(cw * 0.10));
+  const ox = -Math.round(w * 0.28), oy = -Math.round(t * 0.40);
+  const pos = cor === 'tl' ? 'left:' + ox + 'px;top:' + oy + 'px'
+          : cor === 'tr' ? 'right:' + ox + 'px;top:' + oy + 'px'
+          : 'left:' + ox + 'px;bottom:' + oy + 'px';
+  return pos + ';width:' + w + 'px;height:' + t + 'px;transform:rotate(' + ang + 'deg);' +
+         'background:linear-gradient(180deg,' + pair[0] + ',' + pair[1] + ')';
+}
+/* 造一张纸（瓦片与展开态共用，保证"取下来还是那张纸"） */
+function polaEl(it, g){
+  const el = document.createElement('div');
+  el.className = 'pola';
+  el.style.setProperty('--pw', g.cw + 'px');
+  el.style.setProperty('--ph', g.ch + 'px');
+  el.style.setProperty('--rot', g.rot + 'deg');
+  el.style.setProperty('--pfs', g.pfs + 'px');
+  el.style.setProperty('--tfs', g.tfs + 'px');
+  const dt = document.createElement('span'); dt.className = 'dt'; dt.textContent = it.date || '';
+  const bd = document.createElement('div'); bd.className = 'bd'; bd.textContent = it.text || '';
+  const tp = document.createElement('span'); tp.className = 'tp';
+  tp.style.cssText = tapeCSS(g.h, g.cw);                 // cssText 里只有我们自己算出来的数值
+  el.appendChild(dt); el.appendChild(bd); el.appendChild(tp);
+  return el;
+}
 function wallBuild(force){
   const el = document.getElementById('wall');
   const plane = el && el.querySelector('.plane');
@@ -2530,6 +2712,25 @@ function wallBuild(force){
     photos.filter(ph => ph.col < 0 || ph.col >= columns).forEach((ph, i) => cols[i % columns].push(ph));
     photos.filter(ph => ph.col >= 0 && ph.col < columns).forEach(ph => { ph.pinned = true; cols[ph.col].push(ph); });
   }
+  /* [v2.86] 把访客祝福插进列里：**每 3 张照片插 1 张纸**，并且各列相位错开（(i+1+c)%3），
+     免得四列的纸在同一横线上排成一条白带。池子按列切片均分，新→旧，所以最前面几条一定出现。
+     文字卡只"插入"，不改照片的相对顺序 → wallOrder 的编排照旧生效。 */
+  const txList = TXW.list();
+  if (txList.length){
+    const per = Math.ceil(txList.length / columns);
+    cols.forEach((col, c) => {
+      const slice = txList.slice(c * per, (c + 1) * per);
+      if (!slice.length) return;
+      let k = 0;
+      const out = [];
+      col.forEach((ph, i) => {
+        out.push(ph);
+        if ((i + 1 + c) % 3 === 0 && k < slice.length) out.push(slice[k++]);
+      });
+      while (k < slice.length) out.splice(1 + ((k * 3) % Math.max(1, out.length)), 0, slice[k++]);
+      cols[c] = out;
+    });
+  }
   plane.textContent = '';
   WALL.tracks = []; WALL.tileEls = []; WALL.copyH = []; WALL.offsets = []; WALL.vels = []; WALL.base = [];
   cols.forEach((col, c) => {
@@ -2552,12 +2753,22 @@ function wallBuild(force){
     const list = [];
     for (let k = 0; k < copies; k++) for (const ph of col){
       const tile = document.createElement('div');
-      tile.className = 'tile';
+      tile.className = ph.txt ? 'tile txt' : 'tile';
       tile.style.height = unit + 'px';
       tile.dataset.col = c;
       tile.dataset.i = ph.i;                       // [v2.11] 放大时按编号取日期
       const inEl = document.createElement('span');
       inEl.className = 'in';
+      if (ph.txt){
+        /* [v2.86] 文字卡：不装 <img>，纸直接立在瓦片里（占 0.9 高，四周留缝）。
+           条目对象直接挂在节点上给 wallFocus 用——列里是切片后的引用，别拿下标去池子里找。 */
+        tile.__it = ph;
+        const g = polaGeom(ph, tileW + gap, unit);
+        inEl.appendChild(polaEl(ph, g));
+        tile.appendChild(inEl); track.appendChild(tile);
+        list.push(tile);
+        continue;
+      }
       const img = new Image();
       /* [v2.11] 不再用 loading="lazy" + decoding="async"：墙是循环的，轨道一动就把屏幕外的
          瓦片带进视野，lazy 要等"靠近视口"才去加载、async 又允许"先画底色再补图"——两者叠起来
@@ -2664,7 +2875,27 @@ function wallFocus(tile){
   if (!tile){
     if (WALL.focus === null) return;
     WALL.focus = null;
-    box.classList.remove('on'); wallEl.classList.remove('dim');
+    box.classList.remove('on'); box.classList.remove('tx'); wallEl.classList.remove('dim');
+    return;
+  }
+  if (tile.classList.contains('txt')){
+    /* [v2.86] 文字卡的展开态：同一张纸（同 hash → 同倾斜同贴纸）拉长，全文写进滚动区。
+       必须 textContent；另外每次打开把滚动位置归零，别留着上一张读到的地方。 */
+    const it = tile.__it; if (!it) return;
+    const pola = box.querySelector('.pap .pola');
+    const dt = pola && pola.querySelector('.dt'), bd = pola && pola.querySelector('.bd');
+    const tp = pola && pola.querySelector('.tp');
+    if (pola){
+      const g = polaGeom(it, Math.min(430, W * 0.84), H * 0.8);
+      pola.style.setProperty('--rot', g.rot + 'deg');
+      pola.style.setProperty('--pfs', g.pfs + 'px');
+      if (tp) tp.style.cssText = tapeCSS(g.h, Math.min(430, W * 0.84));
+    }
+    if (dt) dt.textContent = it.date || '';
+    if (bd){ bd.textContent = it.text || ''; bd.scrollTop = 0; }
+    WALL.focus = tile;
+    box.classList.add('tx'); box.classList.add('on'); wallEl.classList.add('dim');
+    setWallActive(null);
     return;
   }
   const img = tile.querySelector('img'); if (!img) return;
@@ -2673,6 +2904,7 @@ function wallFocus(tile){
   if (big) big.src = img.currentSrc || img.src;
   if (cap) cap.textContent = (rec && typeof rec === 'object' && rec.date) ? rec.date : '';
   WALL.focus = tile;
+  box.classList.remove('tx');                       // [v2.86] 从文字卡切回照片时要把信纸收掉
   box.classList.add('on'); wallEl.classList.add('dim');
   setWallActive(null);
 }
@@ -2707,6 +2939,8 @@ function wallTap(px, py){
     wallTap(e.clientX, e.clientY);
   });
   el.addEventListener('pointercancel', () => { down = null; });
+  /* [v2.86] 信纸打开时键盘用户的退路（墙上原本没有 Esc）：只收浮层，不换段。 */
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && WALL.focus) wallFocus(null); });
   el.addEventListener('pointermove', (e) => {
     const [lx, ly] = toLocal(e.clientX, e.clientY);
     const cw = el.clientWidth, ch = el.clientHeight;
@@ -3059,7 +3293,7 @@ requestAnimationFrame(loop);
     if (busy) return;
     clearOk();                                        // 再送一次 = 上一条"稍后收窗"作废
     const isImg = (kind === 'image');
-    let path, data, json = false;
+    let path, data, json = false, sent = '';
     if (kind === 'image'){
       if (!picked) { bad('选一张照片分享下吧'); return; }
       const fd = new FormData();
@@ -3069,6 +3303,7 @@ requestAnimationFrame(loop);
       const t = (bodyEl.value || '').trim();
       if (!t){ bad('哪怕只写一句「圣诞快乐」呢'); bodyEl.focus(); return; }   // 提示落在框里
       path = '/texts'; json = true; data = JSON.stringify({ text:t });
+      sent = t;              // [v2.86] 送出去的那句要留着，稍后 announce 用（t 是块内的，出了 else 就没了）
     }
     busy = true; send.disabled = true; prog('4%'); say('正在传……');
     try {
@@ -3090,6 +3325,11 @@ requestAnimationFrame(loop);
                          if (im && im.url) ROTA.announce({ id: d.id, src: im.url,
                            date: String((j.data.created_at || '')).slice(0, 10) }); })
           .catch(() => {});
+      }
+      /* [v2.86] 文字档：刚写的那句立刻进墙（不等 5 分钟轮询）。文本本地就有，不用再回读一次详情。 */
+      if (!isImg && d && d.id && sent){
+        TXW.announce({ id: d.id, text: sent,
+                       date: String((d.created_at || '')).slice(0, 10).replace(/-/g, '.') });
       }
       /* 两档都停 2.5 秒（先只给了图片档，同日末他"聊天的也要保持停止 2.5 秒，跟图片一样"）。
          收窗那一下由 okTimer 记着句柄，期间换屏/重送都会 clearOk() 掉，不会抹掉新屏。 */

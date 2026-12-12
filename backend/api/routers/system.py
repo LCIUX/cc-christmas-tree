@@ -29,7 +29,7 @@ async def index(request: Request) -> ApiInfoResponse:
         endpoints=[
             "POST   /api/uploads                     传一张图（multipart）→ 默认直接公开",
             "POST   /api/texts                       传一段祝福（JSON）→ 默认直接公开",
-            "GET    /api/submissions                 墙上的祝福（?kind=image 只要带图的）",
+            "GET    /api/submissions                 墙上的祝福（?kind=image 只要带图的 / text 只要带字的）",
             "GET    /api/submissions/{id}            单条",
             "GET    /api/stats                       数量统计",
             "GET    /api/media/{sha1}.webp           主图（公开中，immutable）",
