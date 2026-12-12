@@ -726,19 +726,18 @@ html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-
   transform:translate(-50%,-50%) rotate(var(--rot,0deg));
   background:#fdfdff;border-radius:6px;
   box-shadow:0 12px 26px -10px rgba(0,0,0,.72),0 1px 0 rgba(255,255,255,.08)}
-/* 日期下面一条同色的细线（currentColor = 跟字一模一样的颜色，改字色线跟着改）。
-   .dt 是绝对定位 + white-space:nowrap，宽度就是文字本身，所以这条线正好压在日期下面；
-   留 .34em 的间距让线不至于贴着字底（中文数字的下沿本来就低）。 */
 .pola .dt{position:absolute;left:8%;top:9%;transform:translateY(-50%);white-space:nowrap;
   font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
-  font-size:var(--pfs);letter-spacing:.02em;color:#969aa4;
-  padding-bottom:.34em;border-bottom:1px solid currentColor}
+  font-size:var(--pfs);letter-spacing:.02em;color:#969aa4}
 .pola .bd{position:absolute;left:8%;right:8%;top:21%;bottom:19%;overflow:hidden;
   display:flex;flex-direction:column;justify-content:center;text-align:center;
   font-family:"XMasKai",-apple-system,"PingFang SC",serif;font-size:var(--tfs);
   line-height:1.62;letter-spacing:.02em;color:#111318}
-.pola .tp{position:absolute;border-radius:1px;opacity:.94;
-  clip-path:polygon(0 14%,100% 0,100% 86%,0 100%);box-shadow:0 1px 4px rgba(0,0,0,.26)}
+/* 胶带做成参考图那种**半透明小旗**：上沿一串锯齿（撕口），另一端收成一个尖。
+   clip-path 会把投影一起裁掉，所以不再写 box-shadow——边缘的亮暗靠渐变本身。 */
+.pola .tp{position:absolute;opacity:.8;
+  clip-path:polygon(0% 15%, 9% 3%, 18% 15%, 27% 3%, 36% 15%, 45% 3%, 54% 15%, 63% 3%, 72% 15%,
+                    100% 50%, 72% 85%, 0% 85%)}
 /* 点开之后的信纸：和瓦片上那张是同一张纸（同 hash → 同倾斜同贴纸），只是拉长到能读完整段。
    外层 pointer-events:none、纸身 auto —— 点在纸上不关窗（要能滚），点在纸外落回 #wall 走原来的关闭。
    body 是 touch-action:none（:78），滚动区必须自己写回 auto，否则手指划不动。 */
@@ -2625,12 +2624,14 @@ const POLA_ANG = [-5, 22, 58, 90, 128, -32, 66, 104];
 /* 贴纸。**只许出现在卡片上方**（他 2026-12-12 定的），所以一律沿上边贴：中心压在上边缘上，
    向上探出 oh、向下伸进纸里 bh-oh。角度决定它看起来是横着、斜压角还是竖着挂下来。 */
 const POLA_LANE = [0.50, 0.65, 0.80, 0.93];   // 左边那半是日期的位置，lane 从 0.50 起
-const POLA_TAPES = [['rgba(158,201,236,.95)', 'rgba(120,168,214,.95)'],   // 蓝
-                    ['rgba(245,206,86,.95)', 'rgba(224,178,52,.95)'],     // 黄
-                    ['rgba(248,170,186,.95)', 'rgba(228,140,160,.95)'],   // 粉
-                    ['rgba(186,228,199,.95)', 'rgba(150,204,168,.95)'],   // 薄荷
-                    ['rgba(234,228,215,.95)', 'rgba(206,198,180,.95)'],   // 米白
-                    ['rgba(203,184,231,.95)', 'rgba(172,150,208,.95)']];  // 淡紫
+/* 颜色保持他要的"每张可以不一样"，但都换成参考图那种**透光**的淡彩：
+   压在暗背景上偏蓝、压在白纸上接近本白，同一支颜色自己就会变。 */
+const POLA_TAPES = [['rgba(196,222,246,.74)', 'rgba(168,200,232,.52)'],   // 淡蓝（参考图那支）
+                    ['rgba(246,228,176,.74)', 'rgba(224,204,150,.52)'],   // 淡黄
+                    ['rgba(248,200,212,.74)', 'rgba(228,176,192,.52)'],   // 淡粉
+                    ['rgba(198,236,214,.74)', 'rgba(168,214,188,.52)'],   // 薄荷
+                    ['rgba(240,238,232,.74)', 'rgba(214,210,200,.52)'],   // 米白
+                    ['rgba(216,204,240,.74)', 'rgba(188,174,220,.52)']];  // 淡紫
 function polaGeom(it, boxW, boxH){
   const cw = Math.round(Math.min(boxW * POLA_SHRINK, boxH * POLA_SHRINK * POLA_AR));
   const ch = Math.round(cw / POLA_AR);
@@ -2651,7 +2652,7 @@ function polaGeom(it, boxW, boxH){
 function tapeCSS(h, cw){
   const ang = POLA_ANG[(h >>> 3) & 7];
   const pair = POLA_TAPES[(h >>> 9) % POLA_TAPES.length];
-  const w = Math.max(12, Math.round(cw * 0.17)), t = Math.max(5, Math.round(cw * 0.068));
+  const w = Math.max(14, Math.round(cw * 0.20)), t = Math.max(8, Math.round(cw * 0.12));
   const rad = ang * Math.PI / 180;
   const bw = w * Math.abs(Math.cos(rad)) + t * Math.abs(Math.sin(rad));
   const cx = Math.min(POLA_LANE[(h >>> 12) & 3] * cw, cw + (bw - w) / 2);
