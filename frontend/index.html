@@ -223,15 +223,17 @@ html.touch.landsc #topbar{ top:max(calc(var(--sa-t) - 6px), 6px); }
    "算了，不要剪头了，我只要一个竖线" → "而且要长一些，占屏幕一半的高度" →
    "算了，改成一个空心的原形吧…" → "还是改成箭头样式吧，然后要一闪一闪的" →
    "**这个箭头样式改成圆润一点的，然后大一点**" → "**箭头两边长一点，宽度不变（x 轴），闪烁慢一点**" →
-   "**两边再长一点**"）。
-   形态：**18×52 盒、可见约 16×50 的圆角玻璃箭头**，无圆底、无白图标：
-     · 不再是 clip-path 多边形（那版尖角是"脆"的）。形状来自 SVG `<mask>` 里一条
-       **5px 宽、round cap/join** 的折线 `M3.5 3.5 L14.5 26 L3.5 48.5`，
-       两头和箭尖都是圆的；玻璃被这条 mask 裁出来，所以"玻璃本身就是箭头"。
-     · 外沿一圈 ~0.9px 白边由 `.edge` 里的第二层 SVG mask 画（同一条折线，
-       白 5px 减黑 3.2px，只留最外那圈），不是另加图标。
+   "**两边再长一点**" → "**太亮了，然后中间要实心的**"）。
+   形态：**18×52 盒、可见约 16×50 的实心圆角玻璃箭头**，无圆底、无白图标：
+     · 形状来自 SVG `<mask>` 里一条 **5px 宽、round cap/join、带 fill** 的折线
+       `M3.5 3.5 L14.5 26 L3.5 48.5`：fill 把 V 形中间填实成一块三角形，
+       stroke 的 round join 把三个外角磨圆；玻璃被这条 mask 裁出来，所以"玻璃本身就是箭头"。
+     · **白边（.edge）整个撤了**（他："太亮了"）：原来那圈 0.9px 白线是亮度主因；
+       现在用 12% 白的半透明底把中间填实（不是白线），再加很淡的 inset 高光 + `.gsheen`，
+       亮度降到一层薄雾，仍然一眼看得出是实心箭头。
      · 比上一版大：11×18 → **18×52**（外层热区 28×64），右缘内缩仍约 12px、垂直居中。
-     · 材质与 #upl/#dock 同源：`.glass` + `gf-next` 位移滤镜 + `.gsheen`，背景/阴影/滤镜一行没新写。
+     · 材质与 #upl/#dock 同源：`.glass` + `gf-next` 位移滤镜 + `.gsheen`；
+       只是 `#nextHint` 自己覆盖了底色/阴影（12% 白 + 淡 inset），`.glass` 的共用配方没动。
      · 一闪一闪：`.glass` 的 opacity 在 1 ↔ .25 之间做 2.8s ease-in-out 循环；
        `prefers-reduced-motion:reduce` 下动画不生效，箭头常亮（§12.4）。
    只在**手机横屏 + 第二页**出现：可见性全交给 CSS（`landsc` 类 = SPLIT && LAND，含旋转兜底那档），
@@ -241,12 +243,16 @@ html.touch.landsc #topbar{ top:max(calc(var(--sa-t) - 6px), 6px); }
   color:#fff;z-index:6;cursor:pointer;touch-action:manipulation;
   -webkit-tap-highlight-color:transparent}
 html.landsc #nextHint.on{display:grid}
-/* mask 与 .edge 共用同一套坐标：折线 3.5,3.5 → 14.5,26 → 3.5,48.5，stroke 5、round cap/join。
-   外沿落在 18×52 盒里（四周留 1~1.5px 给抗锯齿），所以可见箭头约 16×50，盒子本身 18×52。 */
+/* 实心箭头：mask 里的折线加了 fill，闭合后不再是一条 5px 的带子，而是一整块实心三角形；
+   外角仍由 stroke 的 round join 磨圆。白边（.edge）整个撤了——太亮；
+   现在用 12% 白的半透明底把中间填实（不是白线），再加很淡的 inset 高光。 */
 #nextHint .glass{position:relative;width:18px;height:52px;
-  -webkit-mask:url(#nhArrowMask);mask:url(#nhArrowMask)}
-#nextHint .edge{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-#nextHint:active .glass{filter:brightness(1.4)}
+  -webkit-mask:url(#nhArrowMask);mask:url(#nhArrowMask);
+  background:rgba(255,255,255,.12);
+  box-shadow:inset 0 0 1px 0 rgba(255,255,255,.16),
+             inset 0 0 4px 1px rgba(255,255,255,.06)}
+#nextHint .gsheen{opacity:.5}
+#nextHint:active .glass{filter:brightness(1.15)}
 /* 一闪一闪：只动 opacity（合成层，不碰滤镜参数），箭头整块淡入淡出。
    2.8s 一个来回、最低到 .25——能一眼看见，又不至于像报错提示那样刺眼。
    减弱动画系统下整条不生效，等价于常亮（§12.4）。 */
@@ -821,7 +827,7 @@ html.touch #wfocus .pap .pola{width:min(90%,360px)}
 <canvas id="sky" aria-hidden="true"></canvas>
 <div id="corner" class="flower tshadow">Merry Christmas</div>
 
-<!-- 第二页右缘的 ">"。他 2026-12-13 一路收到这里（十一句）：
+<!-- 第二页右缘的 ">"。他 2026-12-13 一路收到这里（十二句）：
      "横屏时在第二个页面右侧…展示一个小小的 '>'" → "箭头也采用液态玻璃材质的…现在太过靠右了" →
      "我要的是按钮本身是液态玻璃，而不是给加一个按钮这样子" → "尺寸不需要改 11×18 这个就行" →
      "算了，不要剪头了，我只要一个竖线" → "而且要长一些，占屏幕一半的高度" →
@@ -829,16 +835,16 @@ html.touch #wfocus .pap .pola{width:min(90%,360px)}
      "**还是改成箭头样式吧，然后要一闪一闪的**" →
      "**这个箭头样式改成圆润一点的，然后大一点**" →
      "**箭头两边长一点，宽度不变（x 轴），闪烁慢一点**" →
-     "**两边再长一点**" ← 现在这版。
-     → 形状：**18×52 盒、可见约 16×50 的圆角玻璃箭头**。不再是 clip-path 多边形（尖角太"脆"），
-       改用 SVG `<mask>` 里一条 5px 宽、round cap/join 的折线
-       `M3.5 3.5 L14.5 26 L3.5 48.5`——两头和箭尖都是圆的；
+     "**两边再长一点**" →
+     "**太亮了，然后中间要实心的**" ← 现在这版。
+     → 形状：**18×52 盒、可见约 16×50 的实心圆角玻璃箭头**。SVG `<mask>` 里的折线加了 fill，
+       V 形中间被填实成一块三角形；stroke 的 round join 仍把三个外角磨圆；
        玻璃被这条 mask 裁出来，所以还是"玻璃本身就是箭头"。
-     → 外沿 ~0.9px 白边由 `.edge` 里的第二层 SVG mask 画（白 5px 减黑 3.2px，
-       只留最外那圈），不是另加的图标。
+     → **白边（.edge）整个撤了**（他："太亮了"）：那圈 0.9px 白线是亮度主因；
+       中间改用 12% 白的半透明底填实，再加淡 inset 高光 + `.gsheen`，
+       亮度降到一层薄雾，但实心形状一眼可见。
      → 尺寸 11×18 → **18×52 盒（可见约 16×50）**（热区 28×64），右缘内缩约 12px、垂直居中；
-       不变的是材质（`.glass` + `gf-next` 位移滤镜 + `.gsheen`）和一闪一闪
-       （opacity 1 ↔ .25，2.8s 一个来回，减弱动画下常亮）。 -->
+       材质（`.glass` + `gf-next` 位移滤镜 + `.gsheen`）和一闪一闪（2.8s）不变。 -->
 <button id="nextHint" type="button" aria-label="看下一面">
   <span class="glass" data-gf="gf-next">
     <svg class="gfx" aria-hidden="true"><defs>
@@ -855,22 +861,11 @@ html.touch #wfocus .pap .pola{width:min(90%,360px)}
         <feGaussianBlur in="tinted" stdDeviation="0.5"/>
       </filter>
       <mask id="nhArrowMask" maskUnits="userSpaceOnUse" x="0" y="0" width="18" height="52">
-        <path d="M3.5 3.5 L14.5 26 L3.5 48.5" fill="none" stroke="#fff" stroke-width="5"
+        <path d="M3.5 3.5 L14.5 26 L3.5 48.5" fill="#fff" stroke="#fff" stroke-width="5"
               stroke-linecap="round" stroke-linejoin="round"/>
       </mask>
     </defs></svg>
     <span class="gsheen"></span>
-    <svg class="edge" viewBox="0 0 18 52" aria-hidden="true">
-      <defs>
-        <mask id="nhRimMask" maskUnits="userSpaceOnUse" x="0" y="0" width="18" height="52">
-          <path d="M3.5 3.5 L14.5 26 L3.5 48.5" fill="none" stroke="#fff" stroke-width="5"
-                stroke-linecap="round" stroke-linejoin="round"/>
-          <path d="M3.5 3.5 L14.5 26 L3.5 48.5" fill="none" stroke="#000" stroke-width="3.2"
-                stroke-linecap="round" stroke-linejoin="round"/>
-        </mask>
-      </defs>
-      <rect width="18" height="52" fill="rgba(255,255,255,.55)" mask="url(#nhRimMask)"/>
-    </svg>
   </span>
 </button>
 <div id="topbar">
