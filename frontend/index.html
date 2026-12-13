@@ -212,6 +212,16 @@ html.touch #topbar{ top:max(calc(var(--sa-t) + 2px), 8px); }
    用 html.touch.landsc 而不是 orientation 媒体查询：走 CSS 旋转兜底时真实 orientation 还是 portrait，
    而 landsc 类是按逻辑宽高判的（SPLIT && LAND），真横屏和兜底两种都能盖到。 */
 html.touch.landsc #topbar{ top:max(calc(var(--sa-t) - 6px), 6px); }
+/* 第二页右缘那个小小的 ">"（他 2026-12-13："横屏时在第二个页面右侧紧靠屏幕右侧展示一个小小的 '>'
+   这个标志，引导用户点击来到第三页"）。只在**手机横屏 + 第二页**出现：
+   可见性全交给 CSS（`landsc` 类就是"手机横屏"，含 CSS 旋转兜底那一档；JS 只挂/摘 `.on`）。
+   刻意不加玻璃也不加底块 —— 就一个箭头贴着屏幕右缘，不占真折射面积。 */
+#nextHint{position:fixed;right:0;top:50%;transform:translateY(-50%);display:none;
+  place-items:center;width:24px;height:46px;padding:0;border:0;background:none;
+  color:#fff;opacity:.7;z-index:6;cursor:pointer;touch-action:manipulation;
+  -webkit-tap-highlight-color:transparent}
+html.landsc #nextHint.on{display:grid}
+#nextHint:active{opacity:1}
 /* [v2.8] 横屏按钮（手机端专属）：点一下进全屏 + 锁横屏；锁不住的机型走 CSS 旋转兜底。 */
 /* [v2.76] 横屏键从「横屏/竖屏」文字改成图标：内联自 assets/mode.svg（路径一字未改，
    只把 fill 换成 currentColor）。与重播/音符两个图标按钮对齐：44px 一格、图标盒 36px
@@ -766,6 +776,12 @@ html.touch #wfocus .pap .pola{width:min(90%,360px)}
 <canvas id="sky" aria-hidden="true"></canvas>
 <div id="corner" class="flower tshadow">Merry Christmas</div>
 
+<button id="nextHint" type="button" aria-label="看下一面">
+  <svg viewBox="0 0 12 20" width="9" height="15" aria-hidden="true">
+    <path d="M2.5 2 L10 10 L2.5 18" fill="none" stroke="currentColor" stroke-width="2.2"
+          stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>
+</button>
 <div id="topbar">
 <div id="dock" class="glass" data-gf="gf-dock">
   <svg class="gfx" aria-hidden="true"><defs>
@@ -1157,6 +1173,7 @@ function SPLITP(){ return SPLIT_P[LAND ? 'land' : 'port']; }   // 别叫 SP：�
 function layout(){
   LAND = W > H * 1.15;
   document.documentElement.classList.toggle('landsc', SPLIT && LAND);   // [v2.17] 手机横屏：墙内放大图放宽用
+  syncNextHint();                                                       // 转屏也要重算 ">" 该不该露出来
   if (MODE.ready) applyText();              // [v2.16] 视口变了信要重排（worldWidth 按屏宽反算）
   /* §12.5：桌面横屏**不做独立排版**，而是收出一个竖屏比例的"版心"SW，
      所有横向尺寸都按 SW 算（手机上 SW === W，等于不影响竖屏）。 */
@@ -2063,7 +2080,20 @@ function goStage(n){
   prepareText(); preparePhotos();
   if (GL) GL.focusPhoto(-1);
   wallFocus(null);
+  syncNextHint();
 }
+/* 第二页右缘的 ">"：只挂/摘 .on，"要不要露出来"由 CSS 的 html.landsc 决定。
+   goStage 与 resize 两处都要调 —— 转屏时 MODE.stage 不变，光靠 goStage 会漏。 */
+function syncNextHint(){
+  const nh = document.getElementById('nextHint');
+  if (nh) nh.classList.toggle('on', MODE.stage === 1);
+}
+document.addEventListener('click', (e) => {
+  const nh = e.target && e.target.closest && e.target.closest('#nextHint');
+  if (!nh) return;
+  e.stopPropagation();
+  goStage(2);                       // 和"在照片海里点空白"走的是同一个入口
+}, {capture:true});
 /* [v2.11] "点到字了吗"：字块的屏幕框（css px）外扩一圈。字还没拼出来（phase 太低）时不算数，
    否则刚进最后一页、在字还没成形的地方点一下就被送回树。 */
 function textHit(x, y){
@@ -2112,7 +2142,7 @@ let pointerWorks = false;
 const IN = { pointer:0, touch:0, mouse:0 };      // __dbg.in：哪条路真的收到过事件
 /* [v2.85] 命中区加 #topbar（#upl 与 #upanel 都在它里面，一条覆盖全盖）。
    规则不变：落在玻璃控件里的指针绝不进轨道——否则点一下上传键会把树转走。 */
-const isUI = (t)=> !!(t && t.closest && t.closest('#topbar, #dock, #wall, #wfocus'));
+const isUI = (t)=> !!(t && t.closest && t.closest('#topbar, #dock, #wall, #wfocus, #nextHint'));
 
 /* [v2.8] CSS 旋转兜底时把视口坐标换回页面逻辑坐标（body 顺时针 90°，见上方 rotl CSS）：
    逻辑 x 轴 = 物理 y 轴向下，逻辑 y 轴 = 物理 x 轴向左 → (x,y) → (y, VW−x)。 */

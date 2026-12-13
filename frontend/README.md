@@ -683,3 +683,23 @@ Skia 缓存一条滤镜结果的键里带着源内容版本号，版本一变整
 （`20261208-0eeb28` 这种"日期+内容哈希"，照片 URL 会拼 `?v=`）是两条独立的缓存钥匙。
 **改了 `content.js` / `tree-gl.js` 就要升 `?v=`；换了照片就要重算 `assetVersion`。**
 只升 HTML 的号不会让老访客重新下载 JS 和图片——这个坑以前炸过一次（"占位图还在"）。
+
+
+## 2026-12-13 横屏第二页右缘的 ">"（`#nextHint`）
+
+他说："**横屏时在第二个页面右侧紧靠屏幕右侧展示一个小小的 '>' 这个标志，引导用户点击来到第三页。**"
+
+- 一个 `<button id="nextHint">`（内联 svg 折线，可见约 9×15px），`position:fixed; right:0; top:50%`，
+  **不加玻璃也不加底块**——就一个 70% 不透明白箭头贴着屏幕右缘，不新增真折射面积。
+- **可见性全交给 CSS**：`#nextHint{display:none}` + `html.landsc #nextHint.on{display:grid}`；
+  `landsc` 类只在 `SPLIT && LAND`（手机横屏，含 CSS 旋转兜底那一档）时挂上，
+  所以桌面、手机竖屏都不会出现。JS 只挂/摘 `.on`（= 是不是第二页），
+  在 `goStage()` 和 `resize()` **两处**都调 `syncNextHint()`——转屏时 `MODE.stage` 不变，只挂一处会漏。
+- **点击走的是同一条入口**：`goStage(2)`，和在照片海里点空白完全一样；
+  监听挂在 `document` 的 capture 上 + `stopPropagation`。
+- **`isUI` 的选择器加了 `#nextHint`**，否则点它会先被当成"拖树"的手势，
+  箭头就白摆了（这条以前在 `#topbar` 上栽过一次）。
+- 取证 `outputs/verify_nexthint.py`（15 项，全绿）：横屏第二页显示且右缘 == 屏宽、
+  宽 24 ≤ 30、高 46 ≤ 60、竖向居中 ±8%；第一页 / 第三页 / 手机竖屏 / 桌面全部 `display:none`；
+  真点一次 → `MODE.stage === 2`；`elementFromPoint` 命中自己；`isUI` 为真；
+  无底色；`[data-gf]` 仍是 3 块（没多出玻璃）；零 pageerror。
