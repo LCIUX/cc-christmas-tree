@@ -2626,17 +2626,16 @@ const POLA_SHRINK = 0.85;                 // [v2.86] 纸占格子的比例（0.9
 const POLA_ANG = [-5, 22, 58, 128, -32, 66, 104];   // 90° 已删（他 2026-12-13："把 90° 的删掉"）
 /* 贴纸。**只许出现在卡片上方**（他 2026-12-12 定的），所以一律沿上边贴：中心压在上边缘上，
    向上探出 oh、向下伸进纸里 bh-oh。角度决定它看起来是横着、斜压角还是竖着挂下来。 */
-/* 横向轨道。第一档是**左上角**（他 2026-12-13："左上角的位置也要贴纸"，
-   看过样图连着两句"为什么那么短，而且太左边了"、"再往右移动一些，太偏左了"
-   → 与别的轨道同样长（0.22cw），中心一路从 −0.02 挪到 0.10 再到 **0.18**）。
-   **代价**：带子的外接框横向跨过日期那一段（重叠最多 82%），但它是横躺的一条，
-   **竖向只到日期上沿**（实测咬进日期框 0%~30%），日期照样读得出 —— 截图核过。
-   真要一点不碰就得动日期（下移一行或挪右上），已问过他。
-   角上只允许浅角（见下），带子左缘最多探出纸外约 12px，仍在"内缩 14 + 列间距 16"里。 */
-const POLA_LANE = [0.18, 0.55, 0.68, 0.81, 0.93];
-/* 左上角那一轨只准用**浅角**：陡角（58° 往上）会让带子整条斜插进正文区，不像贴在上边。
-   带子长度与别的轨道一致（0.22cw），不再单独缩短。 */
-const POLA_CORNER_ANG = [-32, -5, 22];
+/* 横向轨道。第一档是**左上角**（他 2026-12-13 一路点出来的：
+   "左上角的位置也要贴纸" → "为什么那么短，而且太左边了" → "再往右移动一些" →
+   "93% 这一排不要了，然后 18% 百分比的角度全部都要"）。
+   所以现在是四轨 [.18, .55, .68, .81]，**93% 已删**；
+   左上角**不再限定浅角**（`POLA_CORNER_ANG` 整块删掉），七档角度与别的轨道一样。
+   代价（量过，不是猜）：58° 往上那几档是竖着压下来的，外接框**竖向盖掉日期框约 92%**，
+   日期整条在胶带底下（alpha .60 半透明，透得过去但确实被压）。正文安全：
+   最狠一档伸进纸里 24.2px，正文从 32.1px 起。带子左缘最多探出纸外约 12px，
+   仍在"内缩 14 + 列间距 16"里。 */
+const POLA_LANE = [0.18, 0.55, 0.68, 0.81];
 /* 颜色保持他要的"每张可以不一样"，但都换成参考图那种**透光**的淡彩。
    **他报的是"透明度"= 背景透过来的比例，不是 alpha**（2026-12-13："我跟你说的是透明度的百分比"）：
    他说"40" = 40% 透 → alpha = 1 − 0.40 = **0.60**（下沿按同档渐变深度 1.5:1 给 0.40，即 60% 透）。
@@ -2666,16 +2665,13 @@ function polaGeom(it, boxW, boxH){
    而同一列上面那块是前一个兄弟节点、绘制在下 → 看得见也不会被裁。
    与纸高无关，所以不再需要 ch 参数。 */
 function tapeCSS(h, cw){
-  const lane = POLA_LANE[(h >>> 12) % POLA_LANE.length];
-  const corner = lane < 0.1;                       // 左上角那一轨
-  const ang = corner ? POLA_CORNER_ANG[(h >>> 17) % POLA_CORNER_ANG.length]
-                     : POLA_ANG[(h >>> 3) % POLA_ANG.length];
+  const ang = POLA_ANG[(h >>> 3) % POLA_ANG.length];
   const pair = POLA_TAPES[(h >>> 9) % POLA_TAPES.length];
   const w = Math.max(16, Math.round(cw * 0.22));
   const t = Math.max(8, Math.round(cw * 0.10));
   const rad = ang * Math.PI / 180;
   const bw = w * Math.abs(Math.cos(rad)) + t * Math.abs(Math.sin(rad));
-  const cx = Math.min(lane * cw, cw + (bw - w) / 2);
+  const cx = Math.min(POLA_LANE[(h >>> 12) % POLA_LANE.length] * cw, cw + (bw - w) / 2);
   return 'left:' + (cx - w / 2).toFixed(1) + 'px;top:' + (-t / 2).toFixed(1) + 'px;' +
          'width:' + w + 'px;height:' + t + 'px;transform:rotate(' + ang + 'deg);' +
          'background:linear-gradient(180deg,' + pair[0] + ',' + pair[1] + ')';
