@@ -217,31 +217,37 @@ html.touch #topbar{ top:max(calc(var(--sa-t) + 2px), 8px); }
    用 html.touch.landsc 而不是 orientation 媒体查询：走 CSS 旋转兜底时真实 orientation 还是 portrait，
    而 landsc 类是按逻辑宽高判的（SPLIT && LAND），真横屏和兜底两种都能盖到。 */
 html.touch.landsc #topbar{ top:max(calc(var(--sa-t) - 6px), 6px); }
-/* 第二页右缘的 ">"（他 2026-12-13 连着四句："横屏时在第二个页面右侧紧靠屏幕右侧展示一个小小的 '>'" →
-   "箭头也采用液态玻璃材质的，可以稍微大一点点，现在太过靠右了" →
-   "**我要的是按钮本身是液态玻璃，而不是给加一个按钮这样子**" →
-   "**尺寸不需要改，11×18 这个就行，只不过它这个按钮的材质需要改成这样**"）。
-   最终形态：
-     · **没有圆底**：玻璃就是那块被 clip-path 抠成 ">" 的形状本身（六点多边形，
-       与 markup 里 .edge 的 SVG 路径同一套坐标，尖在右中、两条斜臂收到左缘）。
-       斜臂厚 t ≈ 3.1px（左缘内缩 22.5% × cos39.3°）—— 比原来那条 2px 白描边略厚一点，
-       因为玻璃这么薄的片子折射和高光根本站不住；整体尺寸仍是 **11×18，一个像素没放大**。
-     · 右缘内缩 **12.5px**（旧版贴死 0）：wrapper `right:6px` + 玻璃在 24 宽的热区里居中（两侧各 6.5）。
+/* 第二页右缘那道**竖线**（他 2026-12-13 一路收到这里：
+   "横屏时在第二个页面右侧紧靠屏幕右侧展示一个小小的 '>'" →
+   "箭头也采用液态玻璃材质的…现在太过靠右了" → "我要的是按钮本身是液态玻璃，而不是给加一个按钮这样子" →
+   "尺寸不需要改，11×18 这个就行" → "算了，不要剪头了，我只要一个竖线" →
+   "**而且要长一些，占屏幕一半的高度**"）。
+   最终形态：一条 **5px 厚、屏幕短边一半长**的竖圆角条。
+     · 长度写成 `var(--nh-h)`，由 resize() 按 `min(W,H) * 0.5` 现算（844×390 → **195px**）。
+       **不直接写 50vh**：CSS 旋转兜底那一档里 vh 仍指未旋转的竖屏高（844），写 50vh 会得到
+       一条 422px 的、而且方向还错；JS 手里那对 W/H 是换过轴的，量出来才是用户看到的半屏。
+     · 厚 5、半径 2.5（= 宽/2，两头整圆，与 dock/upl 同一套圆法）。
+     · 圆底、clip-path 多边形、.edge 描边、白色图标：**全撤了**——竖线本身就是盒子的形状。
+       `.grim`（四边 3px 亮环）也不挂：5px 宽会被那圈环整个糊满＝又变一条白线。
+     · 右缘内缩 **12px**：wrapper `right:2px` + 玻璃在 24 宽的热区里居中（两侧各 9.5+2）。
      · 材质与 #upl/#dock 同源：`.glass` + `gf-next` 位移滤镜 + `.gsheen`，背景/阴影/滤镜一行都没新写。
    只在**手机横屏 + 第二页**出现：可见性全交给 CSS（`landsc` 类 = SPLIT && LAND，含旋转兜底那档），
-   JS 只挂/摘 `.on`。外层 button 仍是**透明点击热区**（24×46，与上一版一样大；
-   clip-path 只裁里面的玻璃，裁不到热区）。 */
-#nextHint{position:fixed;right:6px;top:50%;transform:translateY(-50%);display:none;
-  place-items:center;width:24px;height:46px;padding:0;border:0;background:none;
+   JS 只挂/摘 `.on`。外层 button 是**透明点击热区**（24 宽、比线再高 20px，整条线都点得着）。 */
+#nextHint{position:fixed;right:2px;top:50%;transform:translateY(-50%);display:none;
+  place-items:center;width:24px;height:calc(var(--nh-h, 120px) + 20px);padding:0;border:0;background:none;
   color:#fff;z-index:6;cursor:pointer;touch-action:manipulation;
   -webkit-tap-highlight-color:transparent}
 html.landsc #nextHint.on{display:grid}
-/* ">" 的玻璃本体（11×18 = 旧白箭头的可见尺寸）。多边形就是箭头轮廓，
-   玻璃只在这块形状里折射，外面是纯背景 —— 不会再出现"一块白圆斑"。 */
-#nextHint .glass{position:relative;width:11px;height:18px;
-  clip-path:polygon(0% 0%, 100% 50%, 0% 100%, 0% 77.5%, 55% 50%, 0% 22.5%)}
-#nextHint .edge{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-#nextHint:active .glass{filter:brightness(1.4)}
+#nextHint .glass{position:relative;width:5px;height:var(--nh-h, 120px);border-radius:2.5px}
+#nextHint:active .glass{filter:brightness(1.5)}
+/* CSS 旋转兜底那一档**不需要另写规则**（这条是推导出来的，别凭直觉加）：
+   兜底给 body 加了 transform，于是 fixed 的 #nextHint 改为相对**旋转后的 body 盒**定位，
+   而那个盒子本身就是横屏尺寸（局部 x∈[0,844]、局部 y∈[0,390]）——
+   局部 x 就是用户的水平方向、局部 y 就是用户的竖直方向（方向反一下而已，轴不反）。
+   所以 `right/top/width/height` 原样写就已经落在用户的右缘、竖直铺半屏。
+   实测（verify_nexthint 的 rotl 档）：局部 5×195 → 逻辑视口里 195×5，贴在逻辑下缘＝用户右缘，内缩 2.5px。
+   **长度仍要走 `--nh-h`**：那一档里 CSS 的 vh 还是未旋转的 844（=用户的水平轴），
+   写 50vh 会得到 422px，既不是半屏、还铺错了方向。 */
 /* [v2.8] 横屏按钮（手机端专属）：点一下进全屏 + 锁横屏；锁不住的机型走 CSS 旋转兜底。 */
 /* [v2.76] 横屏键从「横屏/竖屏」文字改成图标：内联自 assets/mode.svg（路径一字未改，
    只把 fill 换成 currentColor）。与重播/音符两个图标按钮对齐：44px 一格、图标盒 36px
@@ -802,14 +808,17 @@ html.touch #wfocus .pap .pola{width:min(90%,360px)}
 <canvas id="sky" aria-hidden="true"></canvas>
 <div id="corner" class="flower tshadow">Merry Christmas</div>
 
-<!-- 第二页右缘的 ">"。他 2026-12-13 连着三句：先"横屏时在第二个页面右侧紧靠屏幕右侧展示一个小小的 '>'"，
-     看过实拍说"箭头也采用液态玻璃材质的，可以稍微大一点点，现在太过靠右了"，
-     我给圆底加了玻璃后他又打回："**我要的是按钮本身是液态玻璃，而不是给加一个按钮这样子**"。
-     → 圆底撤了。现在**那块玻璃自己就是箭头的形状**：`.glass[data-gf]` 挂在里面那层，
-       用 clip-path 抠成 ">"（六点多边形，与下面 .edge 的路径同一套坐标），
-       所以没有"圆盘 + 白箭头"两层东西，点下去整块箭头都是玻璃。
-     .grim（沿盒子四边描亮的 3px 环）这里用不上：盒子被 clip 成箭头后那圈环基本被裁掉，
-     换成 .edge —— 跟 clip 轮廓**同一条路径**描 1.2px 白，外半边被裁走，剩下的正好是玻璃箭头自己的亮边。 -->
+<!-- 第二页右缘的那道**竖线**。他 2026-12-13 一路的话：先"横屏时在第二个页面右侧紧靠屏幕右侧展示一个小小的 '>'"，
+     看过实拍说"箭头也采用液态玻璃材质的…现在太过靠右了"，又打回"我要的是按钮本身是液态玻璃，
+     而不是给加一个按钮这样子"+"尺寸不需要改 11×18"，做完玻璃箭头后两句：
+     "**算了，不要剪头了，我只要一个竖线**"、"**而且要长一些，占屏幕一半的高度**"。
+     → 形状就是一条竖的圆角条：**厚 5px、长 = 屏幕短边的一半**（长度走 CSS 变量 `--nh-h`，
+       由 layout() 按换过轴的 W/H 现算——直接写 50vh 在旋转兜底那一档会得到 422px 且轴向相反），
+       两头整圆（半径 = 宽/2，与 dock/upl 同一套圆法）。
+       不再是矩形抠多边形，所以 **clip-path 与 .edge 都撤了**：材质直接铺在这个盒子上，
+       不再有"底块"那一层，也没有箭头了。
+     → 材质仍一行没新写：`.glass` + `gf-next` 位移滤镜 + `.gsheen` 高光；
+       `.grim`（沿四边 3px 亮环）也不挂——5px 宽的条子会被那圈环整个糊满，就成白线了。 -->
 <button id="nextHint" type="button" aria-label="看下一面">
   <span class="glass" data-gf="gf-next">
     <svg class="gfx" aria-hidden="true"><defs>
@@ -827,10 +836,6 @@ html.touch #wfocus .pap .pola{width:min(90%,360px)}
       </filter>
     </defs></svg>
     <span class="gsheen"></span>
-    <svg class="edge" viewBox="0 0 24 32" preserveAspectRatio="none" aria-hidden="true">
-      <path d="M0 0 L24 16 L0 32 L0 24.8 L13.2 16 L0 7.2 Z" fill="none"
-            stroke="rgba(255,255,255,.6)" stroke-width="1.2" stroke-linejoin="miter" vector-effect="non-scaling-stroke"/>
-    </svg>
   </span>
 </button>
 <div id="topbar">
@@ -1224,7 +1229,12 @@ function SPLITP(){ return SPLIT_P[LAND ? 'land' : 'port']; }   // 别叫 SP：�
 function layout(){
   LAND = W > H * 1.15;
   document.documentElement.classList.toggle('landsc', SPLIT && LAND);   // [v2.17] 手机横屏：墙内放大图放宽用
-  syncNextHint();                                                       // 转屏也要重算 ">" 该不该露出来
+  /* 右缘那道玻璃竖线的长度 = **用户看到的短边一半**，写成 CSS 变量给 #nextHint 用。
+     为什么不直接写 50vh：CSS 旋转兜底那一档里 vh 仍是"未旋转的竖屏高"（844），
+     50vh 会得到 422px、而且轴向还是反的。这里的 W/H 刚按当前设备形态算过（兜底时已互换），
+     量出来才是用户视角的半屏。ResizeObserver 会跟着新尺寸重建位移图，不用手动 sync。 */
+  document.documentElement.style.setProperty('--nh-h', Math.round(Math.min(W, H) * 0.5) + 'px');
+  syncNextHint();                                                       // 转屏也要重算竖线该不该露出来
   if (MODE.ready) applyText();              // [v2.16] 视口变了信要重排（worldWidth 按屏宽反算）
   /* §12.5：桌面横屏**不做独立排版**，而是收出一个竖屏比例的"版心"SW，
      所有横向尺寸都按 SW 算（手机上 SW === W，等于不影响竖屏）。 */
@@ -2133,7 +2143,7 @@ function goStage(n){
   wallFocus(null);
   syncNextHint();
 }
-/* 第二页右缘的 ">"：只挂/摘 .on，"要不要露出来"由 CSS 的 html.landsc 决定。
+/* 第二页右缘的那道玻璃竖线：只挂/摘 .on，"要不要露出来"由 CSS 的 html.landsc 决定。
    goStage 与 resize 两处都要调 —— 转屏时 MODE.stage 不变，光靠 goStage 会漏。
    刚挂上 .on 就立刻 glassSync 一次，而且**同步的是里面那块玻璃**（.glass[data-gf]，不是按钮外壳）：
    隐藏时量出来是 0，位移图建不出来；ResizeObserver 也能补，但晚一帧，
