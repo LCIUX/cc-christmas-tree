@@ -217,41 +217,48 @@ html.touch #topbar{ top:max(calc(var(--sa-t) + 2px), 8px); }
    用 html.touch.landsc 而不是 orientation 媒体查询：走 CSS 旋转兜底时真实 orientation 还是 portrait，
    而 landsc 类是按逻辑宽高判的（SPLIT && LAND），真横屏和兜底两种都能盖到。 */
 html.touch.landsc #topbar{ top:max(calc(var(--sa-t) - 6px), 6px); }
-/* 第二页右缘那个**空心圆环**（他 2026-12-13 一路收到这里：
-   "横屏时在第二个页面右侧…展示一个小小的 '>'" → "箭头也采用液态玻璃材质的…太过靠右了" →
-   "我要的是按钮本身是液态玻璃，而不是给加一个按钮这样子" → "尺寸不需要改 11×18 这个就行" →
+/* 第二页右缘那个 ">"（他 2026-12-13 一路收到这里：
+   "横屏时…一个小小的 '>'" → "箭头也采用液态玻璃材质的…太过靠右了" →
+   "我要的是按钮本身是液态玻璃，而不是给加一个按钮" → "尺寸不需要改 11×18 这个就行" →
    "算了，不要剪头了，我只要一个竖线" → "而且要长一些，占屏幕一半的高度" →
-   "**算了，改成一个空心的原形吧，材质使用液态玻璃**"）。
-   形态：**直径 44px（= #dock 一格的尺寸）、圈宽 5px（= 上一条竖线的厚度）的玻璃圆环**。
-     · 空心靠 **mask** 抠：`radial-gradient(closest-side, transparent calc(100% - 5px), #000 …)`，
-       即半径 17 以内透明、17~22 那圈留玻璃。实测 backdrop-filter 会跟着 mask 一起被裁
-       （和 clip-path 一样，见 verify_nexthint 的截图核对），所以圆心里面是**干净的背景**，
-       不是"一块圆玻璃"——这正是他第 3 句骂回来的那个东西。
-     · 圆环的亮边就是 `.gsheen` 高光 + `.glass.glive` 那两层白色 inset，被 mask 削到只剩这 5px 圈。
-       `.grim`（四边 3px 亮环）不挂：它本来就是"沿盒子描一圈"，挂在 44 圆上会把整圈糊成白环。
-     · 位置：`right:12px`，垂直居中。中心 44×44 那块**也是热区**（外层 button 没被 mask，
-       mask 只裁里面的玻璃）——点空心里面同样进第三页。
-     · 材质与 #upl/#dock 同源：`.glass` + `gf-next` 位移滤镜 + `.gsheen`，背景/阴影/滤镜一行都没新写。
+   "算了，改成一个空心的原形吧…" → "**还是改成箭头样式吧，然后要一闪一闪的**"）。
+   形态：**11×18 的玻璃箭头**（= 他第 4 句定下的尺寸），无圆底、无白图标：
+     · `clip-path` 六点多边形直接把盒子裁成 ">"，玻璃本身就是箭头；
+       外缘一条 1.2px 白描边（`.edge`，与 clip 同一套坐标、non-scaling-stroke），
+       描边外半边被 clip 裁掉，剩下的正好是玻璃自己的亮边。
+     · 右缘内缩 12.5px（wrapper `right:6px` + 玻璃在 24 宽热区里居中），垂直居中。
+     · 材质与 #upl/#dock 同源：`.glass` + `gf-next` 位移滤镜 + `.gsheen`，背景/阴影/滤镜一行没新写。
+     · 一闪一闪：`.glass` 的 opacity 在 1 ↔ .25 之间做 1.5s ease-in-out 循环；
+       `prefers-reduced-motion:reduce` 下动画不生效，箭头常亮（§12.4）。
    只在**手机横屏 + 第二页**出现：可见性全交给 CSS（`landsc` 类 = SPLIT && LAND，含旋转兜底那档），
-   JS 只挂/摘 `.on`。上一版的 `--nh-h`（半屏长）随竖线一起撤了，见 layout() 里那条注释。 */
-#nextHint{position:fixed;right:12px;top:50%;transform:translateY(-50%);display:none;
-  place-items:center;width:44px;height:44px;padding:0;border:0;background:none;
+   JS 只挂/摘 `.on`。外层 button 是**透明点击热区**（24×46，比箭头高，整条都点得着）。 */
+#nextHint{position:fixed;right:6px;top:50%;transform:translateY(-50%);display:none;
+  place-items:center;width:24px;height:46px;padding:0;border:0;background:none;
   color:#fff;z-index:6;cursor:pointer;touch-action:manipulation;
   -webkit-tap-highlight-color:transparent}
 html.landsc #nextHint.on{display:grid}
-#nextHint .glass{position:relative;width:44px;height:44px;border-radius:50%;
-  -webkit-mask:radial-gradient(closest-side, transparent calc(100% - 5px), #000 calc(100% - 5px));
-  mask:radial-gradient(closest-side, transparent calc(100% - 5px), #000 calc(100% - 5px))}
-#nextHint:active .glass{filter:brightness(1.5)}
+/* 六个点与下面 .edge 的 path 是同一套坐标：
+   0,0 → 100%,50% → 0,100% → 0,77.5% → 55%,50% → 0,22.5%。
+   斜臂厚 ~3.1px（18 × 22.5% 再乘 cos39.3°），比 2px 白描边略厚——
+   玻璃太薄的话折射和高光站不住。 */
+#nextHint .glass{position:relative;width:11px;height:18px;
+  clip-path:polygon(0% 0%, 100% 50%, 0% 100%, 0% 77.5%, 55% 50%, 0% 22.5%)}
+#nextHint .edge{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#nextHint:active .glass{filter:brightness(1.4)}
+/* 一闪一闪：只动 opacity（合成层，不碰滤镜参数），箭头整块淡入淡出。
+   1.5s 一个来回、最低到 .25——能一眼看见，又不至于像报错提示那样刺眼。
+   减弱动画系统下整条不生效，等价于常亮（§12.4）。 */
+@media (prefers-reduced-motion:no-preference){
+  #nextHint .glass{animation:nhBlink 1.5s ease-in-out infinite}
+  @keyframes nhBlink{0%,100%{opacity:1}50%{opacity:.25}}
+}
 /* CSS 旋转兜底那一档**不需要另写规则**（上一版竖线时推导并实测过，别凭直觉加覆盖）：
    兜底给 body 加了 transform，于是 fixed 的 #nextHint 改为相对**旋转后的 body 盒**定位，
    而那个盒子本身就是横屏尺寸（局部 x∈[0,844]、局部 y∈[0,390]）——
    局部 x 就是用户的水平方向、局部 y 就是用户的竖直方向（方向反一下而已，轴不反）。
    所以 `right/top/width/height` 原样写就落在用户的右缘、竖直居中。
-   换成 44×44 的圆环之后这条更不可能是问题：**正方形 + 圆，转 90° 长得一样**，
-   只有位置要认轴（实测 rotl 档 rect 仍是 44×44、贴用户右缘 12px）。
-   （上一版长度用 `--nh-h` 现算，是因为 `50vh` 在这一档指未旋转的 844＝用户的水平轴，
-   会得到 422px 且铺错方向；圆环是定值，那个变量连同 layout() 里那行一起撤了。） */
+   （上一版半屏长度用 `--nh-h` 现算，是因为 `50vh` 在这一档指未旋转的 844＝用户的水平轴，
+   会得到 422px 且铺错方向；箭头是定值，那个变量连同 layout() 里那行一起撤了。） */
 /* [v2.8] 横屏按钮（手机端专属）：点一下进全屏 + 锁横屏；锁不住的机型走 CSS 旋转兜底。 */
 /* [v2.76] 横屏键从「横屏/竖屏」文字改成图标：内联自 assets/mode.svg（路径一字未改，
    只把 fill 换成 currentColor）。与重播/音符两个图标按钮对齐：44px 一格、图标盒 36px
@@ -812,17 +819,20 @@ html.touch #wfocus .pap .pola{width:min(90%,360px)}
 <canvas id="sky" aria-hidden="true"></canvas>
 <div id="corner" class="flower tshadow">Merry Christmas</div>
 
-<!-- 第二页右缘那个**空心圆环**。他 2026-12-13 一路收到这里："横屏时在第二个页面右侧…展示一个小小的 '>'" →
-     "箭头也采用液态玻璃材质的…现在太过靠右了" → "我要的是按钮本身是液态玻璃，而不是给加一个按钮这样子" →
-     "尺寸不需要改 11×18 这个就行" → "算了，不要剪头了，我只要一个竖线" → "而且要长一些，占屏幕一半的高度" →
-     "**算了，改成一个空心的原形吧，材质使用液态玻璃**"。
-     → 形状：**直径 44px（= #dock 一格）、圈宽 5px 的圆环**。空心不是画出来的，是 **mask 抠出来的**：
-       `radial-gradient(closest-side, transparent calc(100% - 5px), #000 …)`，
-       圆心那 34px 直径被抠掉，所以圆心是干净的背景，玻璃只剩最外那 5px 一圈 ——
-       不会再有"给箭头垫了块圆玻璃"那种味道。
-     → 圆底、clip-path 多边形、.edge 描边、白色图标、上一版的 `--nh-h` 长度变量：**全撤了**。
-     → 材质仍一行没新写：`.glass` + `gf-next` 位移滤镜 + `.gsheen` 高光；
-       `.grim`（沿四边 3px 亮环）不挂——挂在圆盒上等于把整圈糊成白环，又变回实色描线。 -->
+<!-- 第二页右缘的 ">"。他 2026-12-13 一路收到这里（八句）：
+     "横屏时在第二个页面右侧…展示一个小小的 '>'" → "箭头也采用液态玻璃材质的…现在太过靠右了" →
+     "我要的是按钮本身是液态玻璃，而不是给加一个按钮这样子" → "尺寸不需要改 11×18 这个就行" →
+     "算了，不要剪头了，我只要一个竖线" → "而且要长一些，占屏幕一半的高度" →
+     "算了，改成一个空心的原形吧，材质使用液态玻璃" →
+     "**还是改成箭头样式吧，然后要一闪一闪的**" ← 现在这版。
+     → 形状回到 **11×18 的玻璃箭头**：没有圆底、没有白色图标，`.glass` 用 clip-path 裁成 ">"，
+       所以整块玻璃就是箭头本身；`.edge` 用同一条六点路径描 1.2px 白（外半边被裁走），
+       这是箭头的亮边，不是另加一个图标。
+     → 大小、右缘内缩、热区沿用上一版箭头（11×18 / 12.5px / 24×46 透明热区），
+       只新增"一闪一闪"：`.glass` 的 opacity 在 1 ↔ .25 之间循环，1.5s 一个来回。
+     → 材质仍一行没新写：`.glass` + `gf-next` 位移滤镜 + `.gsheen`；
+       `.grim`（沿四边 3px 亮环）不挂——盒子被 clip 成箭头后那圈环基本被裁掉，
+       改用与 clip 同路径的 `.edge` 描边。 -->
 <button id="nextHint" type="button" aria-label="看下一面">
   <span class="glass" data-gf="gf-next">
     <svg class="gfx" aria-hidden="true"><defs>
@@ -840,6 +850,10 @@ html.touch #wfocus .pap .pola{width:min(90%,360px)}
       </filter>
     </defs></svg>
     <span class="gsheen"></span>
+    <svg class="edge" viewBox="0 0 24 32" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M0 0 L24 16 L0 32 L0 24.8 L13.2 16 L0 7.2 Z" fill="none"
+            stroke="rgba(255,255,255,.6)" stroke-width="1.2" stroke-linejoin="miter" vector-effect="non-scaling-stroke"/>
+    </svg>
   </span>
 </button>
 <div id="topbar">
@@ -2142,7 +2156,7 @@ function goStage(n){
   wallFocus(null);
   syncNextHint();
 }
-/* 第二页右缘的那道玻璃竖线：只挂/摘 .on，"要不要露出来"由 CSS 的 html.landsc 决定。
+/* 第二页右缘那个一闪一闪的玻璃箭头：只挂/摘 .on，"要不要露出来"由 CSS 的 html.landsc 决定。
    goStage 与 resize 两处都要调 —— 转屏时 MODE.stage 不变，光靠 goStage 会漏。
    刚挂上 .on 就立刻 glassSync 一次，而且**同步的是里面那块玻璃**（.glass[data-gf]，不是按钮外壳）：
    隐藏时量出来是 0，位移图建不出来；ResizeObserver 也能补，但晚一帧，
