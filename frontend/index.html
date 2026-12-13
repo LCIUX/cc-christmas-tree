@@ -154,7 +154,12 @@ body{
    注意 text-shadow 必须换成 drop-shadow：字形被 clip 成透明后，text-shadow 只会糊出暗边。 */
 @supports ((-webkit-background-clip:text) or (background-clip:text)){
   #corner{
-    background-image:linear-gradient(98deg,#ffe2a8 0%,#ffc4e6 26%,#fffdf6 52%,#f3b9de 74%,#ffe9c0 100%);
+    /* [2026-12-13] 整条往上提亮一档（他："颜色可以调亮一点，同色相"、"跟旁边的上传按钮颜色一致"）：
+       **H 与 S 一个都没动**（41/325/47/322/39°、饱和 71~100% 原样），只把 HSL 的 L 抬 6~11 个点
+       （82.9→91.0、88.4→93.9、98.2→98.4、83.9→92.9、87.6→94.9），
+       也就是"同一个颜色的亮一档版本"，不是"往白里褪"。五档平均亮度 227.6 → 241.7（+6.2%），
+       字身那一片正好落到上传键 --ink:#F4F1E8（L 93%）的亮度上。实拍核对见 shoot_corner.py。 */
+    background-image:linear-gradient(98deg,#fff0d1 0%,#ffe0f2 26%,#fffdf7 52%,#fae0f1 74%,#fff6e5 100%);
     -webkit-background-clip:text;background-clip:text;
     -webkit-text-fill-color:transparent;color:transparent;
     text-shadow:none;
@@ -212,16 +217,31 @@ html.touch #topbar{ top:max(calc(var(--sa-t) + 2px), 8px); }
    用 html.touch.landsc 而不是 orientation 媒体查询：走 CSS 旋转兜底时真实 orientation 还是 portrait，
    而 landsc 类是按逻辑宽高判的（SPLIT && LAND），真横屏和兜底两种都能盖到。 */
 html.touch.landsc #topbar{ top:max(calc(var(--sa-t) - 6px), 6px); }
-/* 第二页右缘那个小小的 ">"（他 2026-12-13："横屏时在第二个页面右侧紧靠屏幕右侧展示一个小小的 '>'
-   这个标志，引导用户点击来到第三页"）。只在**手机横屏 + 第二页**出现：
-   可见性全交给 CSS（`landsc` 类就是"手机横屏"，含 CSS 旋转兜底那一档；JS 只挂/摘 `.on`）。
-   刻意不加玻璃也不加底块 —— 就一个箭头贴着屏幕右缘，不占真折射面积。 */
-#nextHint{position:fixed;right:0;top:50%;transform:translateY(-50%);display:none;
+/* 第二页右缘的 ">"（他 2026-12-13 连着四句："横屏时在第二个页面右侧紧靠屏幕右侧展示一个小小的 '>'" →
+   "箭头也采用液态玻璃材质的，可以稍微大一点点，现在太过靠右了" →
+   "**我要的是按钮本身是液态玻璃，而不是给加一个按钮这样子**" →
+   "**尺寸不需要改，11×18 这个就行，只不过它这个按钮的材质需要改成这样**"）。
+   最终形态：
+     · **没有圆底**：玻璃就是那块被 clip-path 抠成 ">" 的形状本身（六点多边形，
+       与 markup 里 .edge 的 SVG 路径同一套坐标，尖在右中、两条斜臂收到左缘）。
+       斜臂厚 t ≈ 3.1px（左缘内缩 22.5% × cos39.3°）—— 比原来那条 2px 白描边略厚一点，
+       因为玻璃这么薄的片子折射和高光根本站不住；整体尺寸仍是 **11×18，一个像素没放大**。
+     · 右缘内缩 **12.5px**（旧版贴死 0）：wrapper `right:6px` + 玻璃在 24 宽的热区里居中（两侧各 6.5）。
+     · 材质与 #upl/#dock 同源：`.glass` + `gf-next` 位移滤镜 + `.gsheen`，背景/阴影/滤镜一行都没新写。
+   只在**手机横屏 + 第二页**出现：可见性全交给 CSS（`landsc` 类 = SPLIT && LAND，含旋转兜底那档），
+   JS 只挂/摘 `.on`。外层 button 仍是**透明点击热区**（24×46，与上一版一样大；
+   clip-path 只裁里面的玻璃，裁不到热区）。 */
+#nextHint{position:fixed;right:6px;top:50%;transform:translateY(-50%);display:none;
   place-items:center;width:24px;height:46px;padding:0;border:0;background:none;
-  color:#fff;opacity:.7;z-index:6;cursor:pointer;touch-action:manipulation;
+  color:#fff;z-index:6;cursor:pointer;touch-action:manipulation;
   -webkit-tap-highlight-color:transparent}
 html.landsc #nextHint.on{display:grid}
-#nextHint:active{opacity:1}
+/* ">" 的玻璃本体（11×18 = 旧白箭头的可见尺寸）。多边形就是箭头轮廓，
+   玻璃只在这块形状里折射，外面是纯背景 —— 不会再出现"一块白圆斑"。 */
+#nextHint .glass{position:relative;width:11px;height:18px;
+  clip-path:polygon(0% 0%, 100% 50%, 0% 100%, 0% 77.5%, 55% 50%, 0% 22.5%)}
+#nextHint .edge{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#nextHint:active .glass{filter:brightness(1.4)}
 /* [v2.8] 横屏按钮（手机端专属）：点一下进全屏 + 锁横屏；锁不住的机型走 CSS 旋转兜底。 */
 /* [v2.76] 横屏键从「横屏/竖屏」文字改成图标：内联自 assets/mode.svg（路径一字未改，
    只把 fill 换成 currentColor）。与重播/音符两个图标按钮对齐：44px 一格、图标盒 36px
@@ -632,18 +652,24 @@ html.touch #u-body{font-size:16px}
 /* CSS 旋转兜底：整个 body 顺时针转 90°，宽高由 JS 按 visualViewport 实时写
    （iOS 的 vh 含工具栏，按它量会拉伸画布）。输入坐标在 toLocal 里反算。 */
 html.rotl body{transform-origin:0 0;transform:rotate(90deg) translateY(-100%)}
-/* [v2.68] 兜底档的字号上限 46 → 47px，与常规档（--fs-flower 的 47px）统一。
-   兜底是"body 被 CSS 转 90°"、浏览器仍当竖屏，所以这里只能用 vh 而不是 vw；
-   上限原本写的是 46，属于早期遗留，没有技术原因。 */
+/* [v2.68] 兜底档：整个 body 被 CSS 转 90°，浏览器仍当竖屏，所以横向定位只能用 vw/vh 里
+   指向"旋转后宽度"的那一支。字号原先这里单独一档（上限 47px，与 --fs-flower 统一），
+   [2026-12-13] 起并到下面那条横屏 clamp 里，两处同一个数，不再各写各的。 */
 html.rotl #corner{
   left:calc(var(--sa-l) + 18px);right:auto;width:max-content;transform:none;
-  top:calc(var(--sa-t) + 10px);font-size:clamp(26px,10vh,47px)
+  top:calc(var(--sa-t) + 10px)
 }
 /* [v2.80] 手机横屏单独一档字号。47px 在 844×390 的横屏里占了 12.1% 的屏高
    （竖屏 39px 只占 4.6%），视觉上重得离谱。改成按屏高算：844×390 下约 34px，
-   占比降到 8.7%；平板上限 40px。桌面不受影响（这条只压 touch + landsc）。 */
+   占比降到 8.7%；平板上限 40px。桌面不受影响（这条只压 touch + landsc）。
+   [2026-12-13] 他看过实拍还是嫌大（"**横屏的 Merry Christmas 这个字太大了 缩小一点点**"）：
+   系数 8.8 → **7.7vh**、上限 40 → **32px**。844×390 下实测 34.3 → **30.1px**（占屏高 8.8% → 7.7%，
+   净缩 12%，一行照旧放得下）；只压手机横屏，竖屏 39px 与桌面 47px 一个数没动。
+   旋转兜底那档（上面 html.rotl）跟着对齐成同一个 clamp：真横屏时它本来就被这条按特异性盖掉，
+   留着旧数字只会让人以为兜底另有尺寸。 */
+html.rotl #corner,
 html.touch.landsc #corner{
-  font-size:clamp(20px,8.8vh,40px)
+  font-size:clamp(18px,7.7vh,32px)
 }
 /* [v2.9] 文字模式照片墙（右 3/5）：原生移植 React Bits DriftWall ——
    列竖直漂移（相邻列反向）、透视倾斜、指针视差、悬停浮起去暗、边缘溶入背景。
@@ -776,11 +802,36 @@ html.touch #wfocus .pap .pola{width:min(90%,360px)}
 <canvas id="sky" aria-hidden="true"></canvas>
 <div id="corner" class="flower tshadow">Merry Christmas</div>
 
+<!-- 第二页右缘的 ">"。他 2026-12-13 连着三句：先"横屏时在第二个页面右侧紧靠屏幕右侧展示一个小小的 '>'"，
+     看过实拍说"箭头也采用液态玻璃材质的，可以稍微大一点点，现在太过靠右了"，
+     我给圆底加了玻璃后他又打回："**我要的是按钮本身是液态玻璃，而不是给加一个按钮这样子**"。
+     → 圆底撤了。现在**那块玻璃自己就是箭头的形状**：`.glass[data-gf]` 挂在里面那层，
+       用 clip-path 抠成 ">"（六点多边形，与下面 .edge 的路径同一套坐标），
+       所以没有"圆盘 + 白箭头"两层东西，点下去整块箭头都是玻璃。
+     .grim（沿盒子四边描亮的 3px 环）这里用不上：盒子被 clip 成箭头后那圈环基本被裁掉，
+     换成 .edge —— 跟 clip 轮廓**同一条路径**描 1.2px 白，外半边被裁走，剩下的正好是玻璃箭头自己的亮边。 -->
 <button id="nextHint" type="button" aria-label="看下一面">
-  <svg viewBox="0 0 12 20" width="9" height="15" aria-hidden="true">
-    <path d="M2.5 2 L10 10 L2.5 18" fill="none" stroke="currentColor" stroke-width="2.2"
-          stroke-linecap="round" stroke-linejoin="round"/>
-  </svg>
+  <span class="glass" data-gf="gf-next">
+    <svg class="gfx" aria-hidden="true"><defs>
+      <filter id="gf-next" color-interpolation-filters="sRGB" x="0%" y="0%" width="100%" height="100%">
+        <feImage x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="map"/>
+        <feDisplacementMap in="SourceGraphic" in2="map" scale="-180" xChannelSelector="R" yChannelSelector="G" result="dispR"/>
+        <feColorMatrix in="dispR" type="matrix" values="1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0" result="red"/>
+        <feDisplacementMap in="SourceGraphic" in2="map" scale="-170" xChannelSelector="R" yChannelSelector="G" result="dispG"/>
+        <feColorMatrix in="dispG" type="matrix" values="0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 1 0" result="green"/>
+        <feDisplacementMap in="SourceGraphic" in2="map" scale="-160" xChannelSelector="R" yChannelSelector="G" result="dispB"/>
+        <feColorMatrix in="dispB" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 1 0" result="blue"/>
+        <feBlend in="red" in2="green" mode="screen" result="rg"/>
+        <feBlend in="rg" in2="blue" mode="screen" result="tinted"/>
+        <feGaussianBlur in="tinted" stdDeviation="0.5"/>
+      </filter>
+    </defs></svg>
+    <span class="gsheen"></span>
+    <svg class="edge" viewBox="0 0 24 32" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M0 0 L24 16 L0 32 L0 24.8 L13.2 16 L0 7.2 Z" fill="none"
+            stroke="rgba(255,255,255,.6)" stroke-width="1.2" stroke-linejoin="miter" vector-effect="non-scaling-stroke"/>
+    </svg>
+  </span>
 </button>
 <div id="topbar">
 <div id="dock" class="glass" data-gf="gf-dock">
@@ -2083,10 +2134,16 @@ function goStage(n){
   syncNextHint();
 }
 /* 第二页右缘的 ">"：只挂/摘 .on，"要不要露出来"由 CSS 的 html.landsc 决定。
-   goStage 与 resize 两处都要调 —— 转屏时 MODE.stage 不变，光靠 goStage 会漏。 */
+   goStage 与 resize 两处都要调 —— 转屏时 MODE.stage 不变，光靠 goStage 会漏。
+   刚挂上 .on 就立刻 glassSync 一次，而且**同步的是里面那块玻璃**（.glass[data-gf]，不是按钮外壳）：
+   隐藏时量出来是 0，位移图建不出来；ResizeObserver 也能补，但晚一帧，
+   露出来的那一下会先看见一块没有折射的磨砂。 */
 function syncNextHint(){
   const nh = document.getElementById('nextHint');
-  if (nh) nh.classList.toggle('on', MODE.stage === 1);
+  if (!nh) return;
+  const on = MODE.stage === 1;
+  nh.classList.toggle('on', on);
+  if (on && window.glassSync) { const g = nh.querySelector('.glass[data-gf]'); if (g) window.glassSync(g); }
 }
 document.addEventListener('click', (e) => {
   const nh = e.target && e.target.closest && e.target.closest('#nextHint');
