@@ -59,7 +59,7 @@ def _admin_select() -> Select:
     return select(*PUBLIC_COLUMNS, *ADMIN_EXTRA_COLUMNS)
 
 
-async def insert(database, *, nickname: str | None, text: str | None,
+async def insert(session: AsyncSession, *, nickname: str | None, text: str | None,
                             image: EncodedImage | None, ip: str | None,
                             user_agent: str | None,
                             status: SubmissionStatus = SubmissionStatus.APPROVED) -> Submission:
@@ -70,43 +70,42 @@ async def insert(database, *, nickname: str | None, text: str | None,
     查重在这里而不只在 service：它是"这条记录能不能存在"的规则，
     和那个部分唯一索引是同一件事的两层表达（索引防并发，这句给人话报错）。
     """
-    async with database.transaction() as session:
-        if image is not None:
-            dup = (await session.execute(
-                select(SubmissionRow.id)
-                .where(SubmissionRow.image_sha1 == image.sha1)
-                .where(SubmissionRow.status != SubmissionStatus.REJECTED.value)
-                .limit(1)
-            )).scalar_one_or_none()
-            if dup is not None:
-                raise errors.DuplicateImage("这张图已经在墙上了",
-                                            detail={"conflicts_with": dup})
+    if image is not None:
+        dup = (await session.execute(
+            select(SubmissionRow.id)
+            .where(SubmissionRow.image_sha1 == image.sha1)
+            .where(SubmissionRow.status != SubmissionStatus.REJECTED.value)
+            .limit(1)
+        )).scalar_one_or_none()
+        if dup is not None:
+            raise errors.DuplicateImage("这张图已经在墙上了",
+                                        detail={"conflicts_with": dup})
 
-        row = (await session.execute(
-            sql_insert(SubmissionRow)
-            .values(
-                nickname=nickname,
-                body=text,
-                image_sha1=image.sha1 if image else None,
-                image_width=image.width if image else 0,
-                image_height=image.height if image else 0,
-                thumb_width=image.thumb_width if image else 0,
-                thumb_height=image.thumb_height if image else 0,
-                image_bytes=image.main_size if image else 0,
-                status=status.value,
-                approved_at=func.now() if status is SubmissionStatus.APPROVED else None,
-                source_ip=ip,
-                user_agent=user_agent,
-            )
-            .returning(SubmissionRow)
-        )).unique().scalar_one()
+    row = (await session.execute(
+        sql_insert(SubmissionRow)
+        .values(
+            nickname=nickname,
+            body=text,
+            image_sha1=image.sha1 if image else None,
+            image_width=image.width if image else 0,
+            image_height=image.height if image else 0,
+            thumb_width=image.thumb_width if image else 0,
+            thumb_height=image.thumb_height if image else 0,
+            image_bytes=image.main_size if image else 0,
+            status=status.value,
+            approved_at=func.now() if status is SubmissionStatus.APPROVED else None,
+            source_ip=ip,
+            user_agent=user_agent,
+        )
+        .returning(SubmissionRow)
+    )).unique().scalar_one()
 
-        if image is not None:
-            await media.touch(session, image.sha1, image.total_size)
+    if image is not None:
+        await media.touch(session, image.sha1, image.total_size)
 
-        await _log(session, row.id, "submit",
-                   f"{image.source_format}→webp" if image else "text")
-        return Submission.from_row(row)
+    await _log(session, row.id, "submit",
+               f"{image.source_format}→webp" if image else "text")
+    return Submission.from_row(row)
 
 
 async def get_public(database, submission_id: int) -> Submission | None:
@@ -203,15 +202,10 @@ async def set_status(database, submission_id: int, status: SubmissionStatus,
 
 
 async def delete(database, submission_id: int) -> tuple[Submission, list[str]]:
-    """硬删。返回 (被删的行, 可以顺手从磁盘删掉的哈希列表)。
-
-    顺序是"先写审计、再删记录、最后 release 引用计数"：
-    media.release 里那句 `not exists (select 1 from submissions where image_sha1 = …)`
-    要是先跑，本行还在表里，孤儿永远判不出来（实测过：删一条只能让计数 -1）。
-    """
+    """硬删提交，返回待核实的图片。提交后再加锁重查引用并清理。"""
     async with database.transaction() as session:
         row = (await session.execute(
-            _admin_select().where(SubmissionRow.id == submission_id)
+            _admin_select().where(SubmissionRow.id == submission_id).with_for_update()
         )).first()
         if row is None:
             raise errors.NotFound(f"没有 id={submission_id} 这条提交")
@@ -224,7 +218,8 @@ async def delete(database, submission_id: int) -> tuple[Submission, list[str]]:
         await session.execute(sql_delete(SubmissionRow).where(SubmissionRow.id == submission_id))
 
         orphans: list[str] = []
-        if sha1 and await media.release(session, sha1):
+        if sha1:
+            await media.release(session, sha1)
             orphans.append(sha1)
     return submission, orphans
 

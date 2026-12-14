@@ -65,7 +65,7 @@ async def remove(database, s: Settings, submission_id: int) -> tuple[Submission,
     row, orphans = await crud.delete(database, submission_id)
     removed = 0
     for sha1 in orphans:
-        removed += await media_service.discard(s, sha1)
+        removed += await media_service.discard_orphan(database, s, sha1)
     return row, removed
 
 

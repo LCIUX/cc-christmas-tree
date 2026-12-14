@@ -4,7 +4,7 @@
 跑起来之后一共有三样东西，都在这个进程管下：
 
   1. PostgreSQL 16      pgserver 内嵌的二进制，数据在 .devdb/（不用装数据库、不用 docker）
-                        —— 如果 backend/.env 里已经写了 DATABASE_URL，就直接用你的库
+                        —— DB_MODE=external 使用自备库，embedded 每次启动内嵌库
   2. FastAPI 接口        python -m uvicorn backend.main:app  ->  http://127.0.0.1:8080
   3. 静态站 + /api 反代   http://127.0.0.1:8765/  ← 打开这个网址看页面
 
@@ -20,13 +20,13 @@
     --no-site           只起数据库 + 接口（页面用别的方式发）
     --reload            uvicorn 热重载后端代码
     --migrate           启动前显式跑一次迁移并把 SQL 结果打出来（平时由 AUTO_MIGRATE 在进程内做）
-    --reset             先删掉 .devdb 和 backend/data，从空库空盘开始
+    --reset             将默认内嵌库和上传目录移到 .dev-backups，再从空库启动
     --keep-db           退出时不关内嵌 PostgreSQL，方便另一个终端继续用 backend.cli
     --site-port / --api-port / --db-dir / --media-dir  换端口和目录
     --local-only        静态站只听 127.0.0.1（手机就连不上）
 
 控制台打印刻意避开 emoji 和箭头：cmd 默认 cp936，那些字符会乱码甚至抛 UnicodeEncodeError。
-中文本身没问题（两个控制台都能显示）。完整的中文说明在 dev/README.md。
+中文本身没问题（两个控制台都能显示）。
 """
 from __future__ import annotations
 
@@ -69,17 +69,60 @@ log = lambda *a: print(*a, flush=True)
 #  数据库
 # --------------------------------------------------------------------------- #
 def read_env_file(path: Path) -> dict:
-    """只读 key=value，够 .env 用了；注释和空行跳过。"""
-    out = {}
-    if not path.exists():
-        return out
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        k, v = line.split("=", 1)
-        out[k.strip()] = v.strip().strip('"').strip("'")
-    return out
+    from backend.core.envfile import parse
+    return parse(path)
+
+
+def database_mode(cur: dict) -> str:
+    mode = cur.get("DB_MODE", "").lower()
+    url = cur.get("DATABASE_URL", "")
+    if mode not in ("", "embedded", "external"):
+        raise ValueError("DB_MODE 只支持 embedded 或 external")
+    if mode == "external" and not url:
+        raise ValueError("外部数据库需要设置 DATABASE_URL")
+    if mode:
+        return mode
+    if not url:
+        return "embedded"
+    # 兼容旧启动器生成的 .env。仅识别带生成标记的本地 pgserver 地址。
+    if (ENV_FILE.is_file() and ENV_FILE.read_text(encoding="utf-8").startswith("# 本地开发用的配置。")
+            and url.startswith(("postgresql://postgres:@127.0.0.1:", "postgresql://postgres:@localhost:",
+                                "postgresql://postgres:@/mytree?host="))
+            and db_name(url) == DEV_DB and (ROOT / ".devdb" / "PG_VERSION").is_file()):
+        return "embedded"
+    return "external"
+
+
+def reset_local(cur: dict, db_dir: Path, data_dir: Path, ports) -> None:
+    """重置只归档默认开发数据。路径、运行状态等检查全部通过才开始移动。"""
+    if database_mode(cur) != "embedded":
+        raise ValueError("外部数据库模式不能使用 --reset")
+    db = ROOT / ".devdb"
+    data = ROOT / "backend" / "data"
+    media = data / "media"
+    backups = ROOT / ".dev-backups"
+    configured_data = Path(cur.get("DATA_DIR") or data)
+    if not configured_data.is_absolute():
+        configured_data = ROOT / configured_data
+    if (db_dir.resolve() != db or data_dir.resolve() != data or configured_data.resolve() != data
+            or any(p.resolve() != p for p in (db, data, media, backups))):
+        raise ValueError("--reset 仅适用于默认开发目录，不能使用自定义目录或链接")
+    if (db / "postmaster.pid").exists() or not all(port_free(p) for p in ports):
+        raise ValueError("请先停止开发服务和内嵌数据库，再执行 --reset")
+    if not db.exists() and not media.exists():
+        return
+    dest = backups / f"{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns()}"
+    dest.mkdir(parents=True)
+    log(f"[reset] backup: {dest}")
+    if db.exists():
+        db.rename(dest / "db")
+    try:
+        if media.exists():
+            media.rename(dest / "media")
+    except OSError:
+        if (dest / "db").exists():
+            (dest / "db").rename(db)
+        raise
 
 
 def pgserver_hint() -> None:
@@ -103,14 +146,6 @@ def pgserver_hint() -> None:
     log(f'         DATABASE_URL=postgresql://postgres:安装时设的密码@127.0.0.1:5432/{DEV_DB}')
     log("         （库不存在时 main.py 会自己建，不用手动跑 psql）")
     log("")
-
-
-def _looks_reset(msg: str) -> bool:
-    """"连接被半路关掉"的几种说法（asyncpg 原生 / SQLAlchemy 包装 / Windows proactor）。"""
-    m = msg.lower()
-    return ("closed in the middle of operation" in m or "winerror 64" in m
-            or "connectionreseterror" in m or "connection was closed unrecoverably" in m
-            or "server closed the connection unexpectedly" in m)
 
 
 async def probe_ssl_modes(dsn: str, make_url, create_async_engine, text) -> list[str]:
@@ -353,9 +388,9 @@ def swap_db(url: str, name: str) -> str:
 
 def start_pg(args, cur: dict):
     """返回 (dsn, pgserver 对象或 None)。pgserver 起不来时给一条人能执行的退路。"""
-    if cur.get("DATABASE_URL"):
+    if database_mode(cur) == "external":
         log("[db] using DATABASE_URL from backend/.env (your own PostgreSQL)")
-        # DB_SSL 没写就走默认（prefer）；写了空值就是"别干预 TLS"
+        # DB_SSL 未设置时交给驱动
         ensure_database(cur["DATABASE_URL"], cur.get("DB_SSL"))
         return cur["DATABASE_URL"], None
 
@@ -369,23 +404,42 @@ def start_pg(args, cur: dict):
     pgdir.mkdir(parents=True, exist_ok=True)
     log(f"[db] starting embedded PostgreSQL 16 in {pgdir} ...")
     t0 = time.time()
-    srv = pgserver.get_server(str(pgdir), cleanup_mode=None)
-    try:                                   # 首次建库；已存在会报错，忽略即可
-        srv.psql(f"CREATE DATABASE {DEV_DB}")
-        log(f"[db] created database {DEV_DB}")
-    except Exception:
-        log(f"[db] database {DEV_DB} already exists")
+    srv = pgserver.get_server(str(pgdir), cleanup_mode=None if args.keep_db else "stop")
+    try:
+        ensure_database(srv.get_uri(DEV_DB), cur.get("DB_SSL"))
+    except BaseException:
+        srv.cleanup()
+        raise
     log(f"[db] ready in {time.time() - t0:.1f}s")
     return srv.get_uri(DEV_DB), srv
 
 
 def ensure_env_file(cur: dict, dsn: str, token: str, data_dir: str) -> None:
-    """没有 .env 才生成；有就一个字节都不动（那可能是你自己改过的）。"""
+    """只更新启动器生成的内嵌库地址，已有外部配置和手写文件保持原样。"""
     if ENV_FILE.exists():
+        if database_mode(cur) != "embedded":
+            return
+        source = ENV_FILE.read_text(encoding="utf-8")
+        if not source.startswith("# 本地开发用的配置。"):
+            return
+        if cur.get("DATABASE_URL") and not cur["DATABASE_URL"].startswith("postgresql://postgres:@"):
+            return  # 用户已把生成的地址改成自备库，保留其凭据。
+        lines = source.splitlines(keepends=True)
+        for i, line in enumerate(lines):
+            if line.startswith("DATABASE_URL="):
+                lines[i] = f"DATABASE_URL={dsn}\n"
+                if not any(entry.startswith("DB_MODE=") for entry in lines):
+                    lines.insert(i, "DB_MODE=embedded\n")
+                break
+        updated = "".join(lines)
+        if updated != source:
+            tmp = ENV_FILE.with_suffix(".env.tmp")
+            tmp.write_text(updated, encoding="utf-8")
+            tmp.replace(ENV_FILE)
         return
     head = ("# 本地开发用的配置。这个文件在 .gitignore 里，不会进仓库。\n"
-            "# 键的完整列表见 backend/.env.example，分层含义见 backend/README.md。\n")
-    vals = {"DATABASE_URL": dsn, "ADMIN_TOKEN": token, "DATA_DIR": data_dir,
+            "# 键的完整列表见 backend/.env.example。\n")
+    vals = {"DB_MODE": "embedded", "DATABASE_URL": dsn, "ADMIN_TOKEN": token, "DATA_DIR": data_dir,
             "DB_SSL": DEFAULT_DB_SSL,      # 写出来是为了让人看得见这个开关（内嵌库是
                                            # unix socket，这一项在那条路上不起作用）
             "AUTO_MIGRATE": "1", "SITE_NAME": "tingting-dev", "REQUIRE_APPROVAL": "0"}
@@ -596,7 +650,7 @@ class DevHandler(SimpleHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(n) if n else None
         headers = {k: v for k, v in self.headers.items() if k.lower() not in _STRIP_REQ}
-        headers["X-Forwarded-For"] = "127.0.0.1"
+        headers["X-Forwarded-For"] = self.client_address[0]
         headers["X-Forwarded-Proto"] = "http"
         headers["Host"] = self.headers.get("Host") or "127.0.0.1"
         req = urllib.request.Request(self.api_base + self.path, data=body,
@@ -678,7 +732,7 @@ def main() -> int:
     ap.add_argument("--api-port", type=int, default=8080)
     ap.add_argument("--db-dir", default=str(ROOT / ".devdb"))
     ap.add_argument("--media-dir", default=str(ROOT / "backend" / "data"))
-    ap.add_argument("--reset", action="store_true", help="delete .devdb and the media dir first")
+    ap.add_argument("--reset", action="store_true", help="archive default embedded DB and media in .dev-backups before starting fresh")
     ap.add_argument("--open", dest="open_browser", action="store_true", help="open the page when ready")
     ap.add_argument("--no-site", action="store_true", help="only database + API")
     ap.add_argument("--reload", action="store_true", help="uvicorn autoreload")
@@ -701,21 +755,21 @@ def main() -> int:
 
     db_dir = Path(args.db_dir).resolve()
     media_dir = Path(args.media_dir).resolve()
-    if args.reset:
-        import shutil
-        for d in (db_dir, media_dir):
-            if d.exists():
-                log(f"[reset] removing {d}")
-                shutil.rmtree(d, ignore_errors=True)
-
-    keeper = ChildKeeper(db_dir / RUN_FILE_NAME)
+    cur = read_env_file(ENV_FILE)
     ports = {"api": args.api_port}
     if not args.no_site:
         ports["site"] = args.site_port
+    try:
+        cur["DB_MODE"] = database_mode(cur)
+        if args.reset:
+            reset_local(cur, db_dir, media_dir, ports.values())
+    except (ValueError, OSError) as exc:
+        ap.error(str(exc))
+
+    keeper = ChildKeeper(db_dir / RUN_FILE_NAME)
     if not all(port_free(p) for p in ports.values()):
         keeper.reap_stale(ports)
 
-    cur = read_env_file(ENV_FILE)
     token = cur.get("ADMIN_TOKEN") or "".join("%02x" % b for b in os.urandom(16))
     dsn, srv = start_pg(args, cur)
     env = backend_env(cur, dsn, token, str(media_dir))

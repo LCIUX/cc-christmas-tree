@@ -32,7 +32,7 @@ async def index(request: Request) -> ApiInfoResponse:
             "GET    /api/submissions                 墙上的祝福（?kind=image 只要带图的 / text 只要带字的）",
             "GET    /api/submissions/{id}            单条",
             "GET    /api/stats                       数量统计",
-            "GET    /api/media/{sha1}.webp           主图（公开中，immutable）",
+            "GET    /api/media/{sha1}.webp           主图（公开中，每次复验）",
             "GET    /api/media/{sha1}-thumb.webp     缩略图",
             "GET    /api/preview/{sha1}.webp?token=  未公开图片的签名预览",
             "GET    /api/admin/submissions?status=   后台列表（Bearer）",

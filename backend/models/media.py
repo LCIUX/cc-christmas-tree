@@ -17,7 +17,7 @@ class MediaObjectRow(Base):
     """media_objects：磁盘对象的引用计数。
 
     主键就是内容的 sha1——文件名 = 内容哈希，所以 URL 天然不可变。
-    只有 refcount 归零**且**没有任何提交还指着它，文件才允许被删（见 crud/media.py）。
+    只有确认没有任何提交还指着它，文件才允许被删（见 crud/media.py）。
     """
 
     __tablename__ = "media_objects"

@@ -8,8 +8,7 @@
 1. **open() 不真连库**。异步池时代就是"库短暂不可用进程也要起得来"，healthz 老实报
    db=false，比容器反复 crash 重启好查。asyncpg 是首次 execute 才 connect，正好同义。
 2. **max_overflow=0**：POOL_MAX_SIZE 就是硬上限。多个 uvicorn worker 时总连接数
-   = worker 数 × POOL_MAX_SIZE，必须小于 PG 的 max_connections——这句从 psycopg 池时代
-   就写在 README，换驱动不能把它弄丢。
+   = worker 数 × POOL_MAX_SIZE，必须小于 PG 的 max_connections。
 3. **expire_on_commit=False**：crud 在事务里把 ORM 行转成 Submission 视图之前，
    会话可能已经提交过一次（_log、media.touch）。默认的 expire 会让那次转换触发
    "惰性刷新"，而那时可能已经不在事务里 → DetachedInstanceError / MissingGreenlet。

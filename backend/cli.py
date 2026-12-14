@@ -180,7 +180,7 @@ def cmd_gc(args: argparse.Namespace) -> None:
             return
         removed = 0
         for sha1 in orphans:
-            removed += await media_service.discard(s, sha1)
+            removed += await media_service.discard_orphan(db, s, sha1)
         print(f"已删除 {removed} 个文件（{len(orphans)} 个候选）")
     _run(run)
 

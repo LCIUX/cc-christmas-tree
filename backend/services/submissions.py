@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from backend.core import errors
 from backend.core.config import Settings
-from backend.crud import counters, submissions as crud
+from backend.crud import counters, media, submissions as crud
 from backend.models.submission import Submission, SubmissionStatus
 from backend.services import media as media_service
 from backend.services import ratelimit
@@ -67,9 +67,9 @@ async def publish_image(database, s: Settings, *, image_bytes: bytes | None,
     await ratelimit.check(database, s, ip)
     nick = _clean(nickname, s.nickname_max_len, "署名", required=False)
 
-    encoded, wrote_files = await media_service.prepare(image_bytes, s)
+    encoded = await media_service.prepare(image_bytes, s)
     return await _publish(database, s, nickname=nick, text=None, encoded=encoded,
-                          wrote_files=wrote_files, ip=ip, user_agent=user_agent,
+                          ip=ip, user_agent=user_agent,
                           checked=True)
 
 
@@ -79,25 +79,25 @@ async def publish_text(database, s: Settings, *, text: str | None, nickname: str
     body = _clean(text, s.text_max_len, "祝福文字", required=True)
     nick = _clean(nickname, s.nickname_max_len, "署名", required=False)
     return await _publish(database, s, nickname=nick, text=body, encoded=None,
-                          wrote_files=False, ip=ip, user_agent=user_agent)
+                          ip=ip, user_agent=user_agent)
 
 
 async def _publish(database, s: Settings, *, nickname: str | None, text: str | None,
-                   encoded, wrote_files: bool, ip: str | None,
+                   encoded, ip: str | None,
                    user_agent: str | None, checked: bool = False) -> Submission:
     if not checked:
         await ratelimit.check(database, s, ip)
 
     status = SubmissionStatus.PENDING if s.require_approval else SubmissionStatus.APPROVED
-    # 先落盘再写库：插库失败（撞唯一索引）就把刚写的文件收回来，别攒孤儿。
-    # 反过来（先写库后落盘）会留下一条指向不存在文件的记录，那个更难查。
-    try:
-        return await crud.insert(database, nickname=nickname, text=text, image=encoded,
-                                 ip=ip, user_agent=user_agent, status=status)
-    except Exception:
-        if encoded is not None and wrote_files:
-            await media_service.discard(s, encoded.sha1)
-        raise
+    # 数据库先查重，文件就绪后再提交。回滚绝不按哈希盲删共享文件。
+    async with database.transaction() as session:
+        if encoded is not None:
+            await media.lock_hash(session, encoded.sha1)
+        row = await crud.insert(session, nickname=nickname, text=text, image=encoded,
+                                ip=ip, user_agent=user_agent, status=status)
+        if encoded is not None:
+            await media_service.store(s, encoded)
+        return row
 
 
 async def pending_count(database) -> int:

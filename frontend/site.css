@@ -1,0 +1,807 @@
+:root{
+  color-scheme: dark;
+  /* ---- §6.3 意图色板（全页唯一取色来源）---- */
+  --bg:#06080F; --bg-warm:#0A0705;
+  --dust-gold:#DFAF72; --star-cool:#E8EDFB;
+  --tree-warm:#EDE0DC; --tree-cool:#E3D2E6;
+  --spark:#FFF3E6; --ink:#F4F1E8; --gold:#E9C46A;
+  /* 提示行的粉（2026-12-11 末，用户："把提示的字的颜色改成粉色的"）。
+     不是凭手感挑的：量过页面自己的粉——花体 "Merry Christmas" 里最饱和的一簇是 #D8A8C0/#D8B4C0，
+     #corner 那行手写祝福语的暖粉中位是 #E6C2BE，旧 tone-bad 是 #FFC0B0（偏桃不偏粉）。
+     取花体那簇再提亮一档到 #F7B6CC：14px 小字压在玻璃上，L≈180 才读得清，
+     照抄 #D8A8C0（L≈160 且偏紫）在小字号下发灰。 */
+  --rose:#F7B6CC; --rose-bad:#FFA0BE;
+  --scrim-34:rgba(6,8,15,.34); --scrim-62:rgba(6,8,15,.62);
+  --scrim-70:rgba(6,8,15,.70); --scrim-78:rgba(6,8,15,.78);
+  /* §12.2 排版尺度（v1.5 依 §6.0 下调标题）。v2.0 起只剩两处文字，--vh 随六屏一起删 */
+  --fs-h1:clamp(21px,5.6vw,30px);
+  --fs-body:clamp(16px,4.2vw,21px);
+  --fs-date:clamp(13px,3.6vw,16px);
+  --fs-flower:clamp(26px,10vw,47px);
+  --sa-t:max(env(safe-area-inset-top),12px);
+  --sa-r:max(env(safe-area-inset-right),16px);
+  --sa-b:max(env(safe-area-inset-bottom),20px);
+  --sa-l:max(env(safe-area-inset-left),16px);
+}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+/* v2.0：只有一屏，且**禁止滚动**（§4 裁决 1）。iOS 橡皮筋与微信下拉必须由 overflow +
+   overscroll-behavior 一起封掉；touch-action:none 落在 body，是为了让双指被当成"缩放树"
+   而不是"放大文档"（§4.3 红线 2）。画布尺寸的高度用 visualViewport 量，不再依赖 --vh。 */
+html,body{height:100%;overflow:hidden;position:fixed;inset:0;width:100%}
+/* 软键盘期间把画面各层顶回"没有键盘时"的完整高度（--kbh 由 kbCheck 写死成 px）。
+   微信/部分安卓 webview 会把 layout viewport 一起缩掉，`position:fixed;inset:0;height:100%`
+   于是跟着变矮 → 画布位图被压进短框、13vh/58vh 那几处排版也跟着挪，看上去就是"页面被顶上去"。
+   这里用固定 px 顶回去，多出来的一段正好被键盘自己盖住，画面一动不动。
+   首选解其实是 <meta viewport> 里的 `interactive-widget=resizes-visual`（现代 Chromium 上
+   layout viewport 与 vh 压根不动）；这条是给不认那个 token 的老 webview 兜底。
+   `:not(.rotl)` 是避让 CSS 旋转兜底——那条路径下 body 的宽高由 JS 互换写法管，别跟它抢。 */
+html.kb:not(.rotl) body,
+html.kb:not(.rotl) #gl,
+html.kb:not(.rotl) #sky,
+html.kb:not(.rotl) #wall{height:var(--kbh,100%)}
+/* [2026-12-11 第二次修] 光顶高度还不够：**CSS 里的视口单位也跟着缩**。
+   画布冻住了、`13vh`/`100dvh` 却没冻，于是排版动而画面不动 —— 那一下就是他说的"震荡"。
+   下面几条把键盘期间会看见的那几处换成按 `--kbh` 折算（`.13 × 整屏高` 与 `13vh` 在弹起前
+   那一帧是同一个数，所以钉住的正是"键盘没弹时"的位置）。默认值 `var(--kbh,100vh)` 写的是
+   原来的 vh，万一 `--kbh` 没写上就退回旧行为，不会算出 NaN。桌面没有 .kb 类，一字不受影响。 */
+html.kb:not(.rotl){overflow:hidden;overflow:clip}
+html.kb:not(.rotl) body{overflow:hidden;overflow:clip}
+/* 只覆盖 .kb 这一档，键盘退了这些规则整条失效、照旧走 vh —— 不用 `--kbh` 常驻去改默认值，
+   否则一次过期读数就能把位置永久钉错。选择器 `html.kb:not(.rotl) #id` 的权重高于媒体查询里
+   的裸 `#id`，所以放在一处就够，不必跟在三条原规则后面各写一遍。 */
+html.kb:not(.rotl) #corner{top:max(calc(var(--sa-t) + 8px), calc(var(--kbh, 100vh) * .13))}
+html.kb:not(.rotl) #upanel{max-height:calc(var(--kbh, 100dvh) - 92px)}
+@media (orientation:portrait){
+  html.kb:not(.rotl) #corner{top:max(calc(var(--sa-t) + 54px), calc(var(--kbh, 100vh) * .12))}
+}
+@media (orientation:landscape) and (max-height:520px){
+  html.kb:not(.rotl) #corner{top:max(calc(var(--sa-t) + 6px), calc(var(--kbh, 100vh) * .10))}
+}
+body{
+  background:var(--bg); color:var(--ink);
+  font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  overscroll-behavior:none; touch-action:none;
+  user-select:none; -webkit-user-select:none; -webkit-touch-callout:none;
+  -webkit-font-smoothing:antialiased;
+}
+/* 标题/拼字/信纸：手写体（§10，子集化） */
+@font-face{font-family:"XMasTitle";src:url("assets/fonts/xmas-title.woff2") format("woff2");font-weight:400;font-display:block}
+@font-face{font-family:"XMasFlower";src:url("assets/fonts/xmas-flower.woff2") format("woff2");font-weight:600;font-display:swap}
+/* [v2.29] 大首字 T 专用（用户选定 Great Vibes）；fontsource latin 子集，42KB */
+@font-face{font-family:"GreatVibes";src:url("assets/fonts/great-vibes.woff2") format("woff2");font-weight:400;font-display:block}
+/* 上传弹窗专用（用户 2026-12-10 从 20 款样张里点了「阿里妈妈东方大楷」）。
+   一开始只喂菜单那两行字；2026-12-11 菜单只剩图标，文案搬进点进去那一屏，跟着用在
+   标题 / 送出 / 框内提示 三处；同日末他再加一句"输入的文本的字体也要采用跟「写一段祝福」一样的字体"，
+   于是**写入框 #u-body 也算一处**——这就把子集问题逼出来了：原来 343 码位只覆盖"页面自己会写的字"，
+   用户随手打的字大多不在里面（会一个字楷体一个字黑体）。先扩到 1812 码位 / 579KB（常用前 1500），
+   **同日末用户一句"把字体全量下载吧"，现在不分发了、直接放整份**：
+   **7017 码位 / 2.43MB**（源件 4.93MB TTF 整份转 woff2，没有再裁；`glyf` 占源件 98.1%，
+   所以没有 GSUB/GPOS 之类的表可以再砍，砍不动）。整份的意义是量到的：**GB2312 国标简体 6763 字
+   100% 覆盖**（1812 子集只有 25.02%），也就是留言里会出现的简体字基本不会掉字了。
+   仍然要告诉他两个边界：汉字区 U+4E00–9FFF 共 20992 码位，这支收了 6763 个（32.2%），
+   **繁体与人名罕用字仍然缺**（实测缺 龍鳳雲飛紅艷輝軍軒偉傑穎玥囍強濤貞靜麗陽鋒……），
+   缺的那些字会掉回系统字体（`-apple-system,"PingFang SC","Microsoft YaHei"`），一个词里半楷半黑；
+   要连繁体都吃下得换家族（思源宋体那类 20MB+），不是把这支再裁大点能解决的。
+   这个家族不在 Google Fonts 上，字源是 jsDelivr 的 cn-fontsource 分包（67 个 unicode-range 切片）
+   pyftmerge 合并出来的原件（只在本地 tools/_raw/，不入库）。许可见 FONTS-NOTICE.md。
+   URL 上那个 `?v=` 是**必须升的缓存号**：换字体不换号，老访客会继续用缓存里那份旧的，
+   表现正好是"他打的字还是黑体"，从外面根本看不出来是缓存。
+   font-display 用 **swap**（不写 block）：2.43MB 在手机网上不可见期会真的被看见。
+   好消息是**这 2.43MB 不在首屏**——`@font-face` 是"渲染到才下载"，用它的四处（弹窗标题 / 送出 /
+   提示 / 写入框）都在 `display:none` 的 `#uform` 里，所以只有点开上传弹窗那一下才开始取，
+   看树的人一个字节都不多下载。代价是第一次点开弹窗会先看到系统字体、楷体到了再换脸
+   （逐字进场只演 opacity/transform，换脸不跳位），第二次起走缓存。 */
+@font-face{font-family:"XMasKai";src:url("assets/fonts/xmas-kai.woff2?v=20261211b") format("woff2");font-weight:400;font-display:swap}
+.flower{font-family:"XMasFlower",cursive}
+
+/* 两张画布：#gl 是 WebGL2（树、星云、照片、散字全在里面），#sky 只剩一件活——
+   放大那张照片的 2×DPR 高清层（GL 的离屏缓冲只有画布的 20%~35%，直接放大会糊，v2.3）。
+   2026-12-10 起 2D 兜底整条删除：#sky 不再画星野/雪/树/粒子，也就没有"谁盖住谁"。 */
+#gl{position:fixed;inset:0;width:100%;height:100%;z-index:0;display:block;pointer-events:none}
+#sky{position:fixed;inset:0;width:100%;height:100%;z-index:1;display:block;pointer-events:none}
+/* GL 一直起不来时屏幕上唯一的一句话。样式刻意朴素：它出现在"这页画不出东西"的时候，
+   不该长得像内容的一部分。文字用 \n 分行，所以留了 white-space:pre-line。 */
+#glmsg{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:40;
+  max-width:min(78vw,420px);padding:16px 18px;border-radius:16px;
+  background:rgba(10,13,24,.72);border:1px solid rgba(255,255,255,.14);
+  color:#f4f1ea;font-size:14.5px;line-height:1.75;letter-spacing:.02em;text-align:center;
+  white-space:pre-line;opacity:0;visibility:hidden;
+  transition:opacity .3s ease,visibility 0s linear .3s;pointer-events:none}
+#glmsg.on{opacity:1;visibility:visible;transition:opacity .3s ease,visibility 0s}
+
+/* ---- §12.3 文字可读性：四档 scrim + 阴影 ---- */
+.tshadow{text-shadow:0 1px 2px rgba(0,0,0,.55),0 0 12px rgba(6,8,15,.85)}
+.scrim62{background:var(--scrim-62);border-radius:16px;padding:.9em 1.1em;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+.scrim70{background:var(--scrim-70);border-radius:14px;padding:.55em .85em}
+.scrim78{background:var(--scrim-78);border-radius:14px;padding:.55em .85em}
+
+/* 花体祝福语（两条参考片的共同点，§6.2）：不贴角，落在画面左上、圣诞树左侧空区 */
+/* [v2.38] 字重 600→700（用户："稍微加粗那么一丁点点"）。这个字体只有**一个静态 face**
+   （@font-face 里声明 600），所以 700 走浏览器合成加粗：实测墨迹像素 +5%、元素尺寸不变，
+   正好是"一丁点"。也试过 -webkit-text-stroke，哪怕 0.12px 都会给每个笔画加出一圈光晕
+   （墨迹 +36%，但那是辉光不是笔画），不适合"加粗"这个诉求，所以没采用。
+   想再粗一档就改 800，想退回就 600。 */
+#corner{
+  position:fixed;z-index:6;
+  left:max(calc(var(--sa-l) + 18px), 7vw);   /* 靠左但不贴角 */
+  top:max(calc(var(--sa-t) + 8px), 13vh);
+  font-family:"XMasFlower",cursive;font-weight:700;font-size:var(--fs-flower);
+  color:var(--ink);letter-spacing:.02em;opacity:0;transition:opacity 1.2s ease;
+  /* 放大后压在画布上：辉光压掉 .tshadow 的暗边，字才有"发光"而不是"贴纸" */
+  text-shadow:0 2px 6px rgba(6,8,15,.55),0 0 16px rgba(255,214,170,.50),0 0 40px rgba(255,186,140,.28);
+  pointer-events:none
+}
+/* [v2.35] 花体祝福语改用"树的配色"渐变。色值不是随手挑的：取 tree-gl.js 的 THEME.palette，
+   过同一条色调映射（color = 1 - exp(-hdr*exposure)，exposure 1.05，再 pow 1.04、转 sRGB），
+   得到屏幕上树实际的几族色——暖金 #f5eecf、粉 #f2daeb、珍珠白 #fbf9fa、深玫 #e9c3df。
+   这里把它们的饱和度提回一档（bloom 会把粒子吹到接近纯白，直接用会看着像白字），
+   拼成 暖金 → 粉 → 珍珠白 → 深玫 → 暖金 的横向渐变，跟树同一族色、又不糊成一片白。
+   注意 text-shadow 必须换成 drop-shadow：字形被 clip 成透明后，text-shadow 只会糊出暗边。 */
+@supports ((-webkit-background-clip:text) or (background-clip:text)){
+  #corner{
+    /* [2026-12-13] 整条往上提亮一档（他："颜色可以调亮一点，同色相"、"跟旁边的上传按钮颜色一致"）：
+       **H 与 S 一个都没动**（41/325/47/322/39°、饱和 71~100% 原样），只把 HSL 的 L 抬 6~11 个点
+       （82.9→91.0、88.4→93.9、98.2→98.4、83.9→92.9、87.6→94.9），
+       也就是"同一个颜色的亮一档版本"，不是"往白里褪"。五档平均亮度 227.6 → 241.7（+6.2%），
+       字身那一片正好落到上传键 --ink:#F4F1E8（L 93%）的亮度上。实拍核对见 shoot_corner.py。 */
+    background-image:linear-gradient(98deg,#fff0d1 0%,#ffe0f2 26%,#fffdf7 52%,#fae0f1 74%,#fff6e5 100%);
+    -webkit-background-clip:text;background-clip:text;
+    -webkit-text-fill-color:transparent;color:transparent;
+    text-shadow:none;
+    filter:drop-shadow(0 2px 5px rgba(6,8,15,.70)) drop-shadow(0 0 15px rgba(255,196,150,.42));
+  }
+  /* 极慢的流光：只有 20 来个字符，重绘成本可以忽略；减弱动画系统下关掉（§12.4） */
+  @media (prefers-reduced-motion:no-preference){
+    #corner{
+      background-size:210% 100%;
+      animation:cornerSheen 11s ease-in-out infinite
+    }
+    @keyframes cornerSheen{
+      0%,100%{background-position:0% 50%}
+      50%{background-position:100% 50%}
+    }
+  }
+}
+#corner.on{opacity:.92}
+#corner.hide{opacity:0}      /* 文字模式（点树炸字）里整条退场，回到树形自动淡回 */
+/* 竖屏：树几乎占满宽度，英文祝福语水平居中；纵向仍下移一档避开音符按钮 */
+@media (orientation:portrait){
+  #corner{
+    left:50%;right:auto;width:max-content;transform:translateX(-50%);
+    top:max(calc(var(--sa-t) + 54px), 12vh)
+  }
+}
+/* 横屏矮机身（手机横放）：一行字别顶出屏幕右缘 */
+@media (orientation:landscape) and (max-height:520px){
+  #corner{left:max(calc(var(--sa-l) + 10px), 5vw);top:max(calc(var(--sa-t) + 6px), 10vh)}
+}
+
+/* [v2.12] 右上角两个开关并成**一个**玻璃胶囊（横屏 | 音符），不再是两颗分开的玻璃珠。
+   不触屏（桌面）时横屏段和分隔线不显示，胶囊缩回 44px 圆钮，和 v2.10 的桌面外观一致。 */
+/* [v2.85] 右上角现在是**两颗**玻璃：左边原有的三键胶囊 #dock，右边单独一颗上传键 #upl。
+   fixed 定位从 #dock 搬到外层的 #topbar（它只负责站位，自己不画任何背景），
+   下面 html.touch / landsc 那两条位移覆盖也跟着搬——两颗玻璃因此永远同进同退。
+   10px 的间距就是"单独开来"：材质同源，胶囊不同。 */
+#topbar{
+  position:fixed;z-index:7;right:calc(var(--sa-r) + 6px);top:calc(var(--sa-t) + 6px);
+  display:flex;align-items:center;gap:10px
+}
+#dock{
+  height:44px;display:flex;align-items:stretch;border-radius:22px;
+  /* [v2.61] 两端圆弧区各留 6px 空隙（v2.58 是 8px，用户要再收 2px）。
+     用内边距而不是改按钮宽度：分隔线、图标间距都不受影响，胶囊总宽 151→163。 */
+  padding:0 6px;
+  color:var(--ink);cursor:pointer
+}
+/* [v2.37] 手机端这条胶囊的位置：原始 18px 用户嫌偏下，v2.36 上移 8px 到 10px 又嫌偏高，
+   所以折中取 **14px**（相对原始位置净上移 4px）。只压 touch，桌面保持 18px 不动。
+   写法：原来的 +6px 改成 +2px = 净上移 4px，有刘海和无刘海的机型**都是**上移 4px，
+   不会因为 --sa-t 变大而多移；max(...,8px) 是防呆下限，-safe-area 取到 0 也不会贴死顶边。 */
+html.touch #topbar{ top:max(calc(var(--sa-t) + 2px), 8px); }
+/* [v2.56] 手机横屏时再往上一点（用户：横屏下三个按钮偏下）。
+   用 html.touch.landsc 而不是 orientation 媒体查询：走 CSS 旋转兜底时真实 orientation 还是 portrait，
+   而 landsc 类是按逻辑宽高判的（SPLIT && LAND），真横屏和兜底两种都能盖到。 */
+html.touch.landsc #topbar{ top:max(calc(var(--sa-t) - 6px), 6px); }
+/* 第二页右缘那个 ">"（他 2026-12-13 一路收到这里：
+   "横屏时…一个小小的 '>'" → "箭头也采用液态玻璃材质的…太过靠右了" →
+   "我要的是按钮本身是液态玻璃，而不是给加一个按钮" → "尺寸不需要改 11×18 这个就行" →
+   "算了，不要剪头了，我只要一个竖线" → "而且要长一些，占屏幕一半的高度" →
+   "算了，改成一个空心的原形吧…" → "还是改成箭头样式吧，然后要一闪一闪的" →
+   "**这个箭头样式改成圆润一点的，然后大一点**" → "**箭头两边长一点，宽度不变（x 轴），闪烁慢一点**" →
+   "**两边再长一点**" → "**太亮了，然后中间要实心的**" →
+   "**样式怎么变了？？？？？**"（上一版填成三角形，已回退成 V 形带子） →
+   "**箭头可以往左移动一点点**" → "**稍微亮那么一点点**"）。
+   形态：**18×52 盒、可见约 16×50 的圆角玻璃箭头**（V 形带子，不填 V 口），无圆底、无白图标：
+     · 形状来自 SVG `<mask>` 里一条 **5px 宽、round cap/join、不带 fill** 的折线
+       `M3.5 3.5 L14.5 26 L3.5 48.5`：玻璃被这条 mask 裁成一条实心玻璃带，
+       V 形开口保留箭头样式（上一版把 V 口填了，变成三角形，样式变了，已回退）。
+     · **白边（.edge）整个撤了**（他："太亮了"）：原来那圈 0.9px 白线是亮度主因；
+       现在用 15% 白的半透明底把这条带子填实（带子中间是实的，不是空心白框），
+       再加很淡的 inset 高光 + `.gsheen`，亮度降到一层薄雾。
+     · 比上一版大：11×18 → **18×52**（外层热区 28×64），右缘内缩约 16px（箭头尖）、垂直居中。
+     · 材质与 #upl/#dock 同源：`.glass` + `gf-next` 位移滤镜 + `.gsheen`；
+       只是 `#nextHint` 自己覆盖了底色/阴影（15% 白 + 淡 inset），`.glass` 的共用配方没动。
+     · 一闪一闪：`.glass` 的 opacity 在 1 ↔ .25 之间做 2.8s ease-in-out 循环；
+       `prefers-reduced-motion:reduce` 下动画不生效，箭头常亮（§12.4）。
+   只在**手机横屏 + 第二页**出现：可见性全交给 CSS（`landsc` 类 = SPLIT && LAND，含旋转兜底那档），
+   JS 只挂/摘 `.on`。外层 button 是**透明点击热区**（28×64，比箭头大，整块都点得着）。 */
+#nextHint{position:fixed;right:10px;top:50%;transform:translateY(-50%);display:none;
+  place-items:center;width:28px;height:64px;padding:0;border:0;background:none;
+  color:#fff;z-index:6;cursor:pointer;touch-action:manipulation;
+  -webkit-tap-highlight-color:transparent}
+html.landsc #nextHint.on{display:grid}
+/* 实心箭头：折线保持 5px、不加 fill（V 形开口保留，箭头样式不变）；
+   带子用 15% 白底填实，不再是"白边 + 空心"的观感；白边（.edge）撤掉——太亮。 */
+#nextHint .glass{position:relative;width:18px;height:52px;
+  -webkit-mask:url(#nhArrowMask);mask:url(#nhArrowMask);
+  background:rgba(255,255,255,.15);
+  box-shadow:inset 0 0 1px 0 rgba(255,255,255,.16),
+             inset 0 0 4px 1px rgba(255,255,255,.06)}
+#nextHint .gsheen{opacity:.5}
+#nextHint:active .glass{filter:brightness(1.15)}
+/* 一闪一闪：只动 opacity（合成层，不碰滤镜参数），箭头整块淡入淡出。
+   2.8s 一个来回、最低到 .25——能一眼看见，又不至于像报错提示那样刺眼。
+   减弱动画系统下整条不生效，等价于常亮（§12.4）。 */
+@media (prefers-reduced-motion:no-preference){
+  #nextHint .glass{animation:nhBlink 2.8s ease-in-out infinite}
+  @keyframes nhBlink{0%,100%{opacity:1}50%{opacity:.25}}
+}
+/* CSS 旋转兜底那一档**不需要另写规则**（上一版竖线时推导并实测过，别凭直觉加覆盖）：
+   兜底给 body 加了 transform，于是 fixed 的 #nextHint 改为相对**旋转后的 body 盒**定位，
+   而那个盒子本身就是横屏尺寸（局部 x∈[0,844]、局部 y∈[0,390]）——
+   局部 x 就是用户的水平方向、局部 y 就是用户的竖直方向（方向反一下而已，轴不反）。
+   所以 `right/top/width/height` 原样写就落在用户的右缘、竖直居中。
+   （上一版半屏长度用 `--nh-h` 现算，是因为 `50vh` 在这一档指未旋转的 844＝用户的水平轴，
+   会得到 422px 且铺错方向；箭头是定值，那个变量连同 layout() 里那行一起撤了。） */
+/* [v2.8] 横屏按钮（手机端专属）：点一下进全屏 + 锁横屏；锁不住的机型走 CSS 旋转兜底。 */
+/* [v2.76] 横屏键从「横屏/竖屏」文字改成图标：内联自 assets/mode.svg（路径一字未改，
+   只把 fill 换成 currentColor）。与重播/音符两个图标按钮对齐：44px 一格、图标盒 36px
+   （这个 SVG 图形同样只占画布 52%，可见约 18.7px，和另外两个一致）。
+   横屏状态下图标转 90°，作为"当前是横屏"的方向提示，替代原来靠文案表达的状态。 */
+/* [v2.78] 竖屏用与「再播一次」一致的 .82（之前 .42 太灰暗），横屏再亮到 1。
+   图标**不再旋转**：方向固定，状态只靠明暗区分。 */
+#rotate{
+  display:none;align-items:center;justify-content:center;width:44px;
+  opacity:.82;transition:opacity .18s ease
+}
+html.touch #rotate{display:flex}
+#rotate:active{opacity:1}
+#rotate.land{opacity:1}
+/* [2026-12-11 末] 点成横屏后，**下面那台横屏手机填成实体白**（用户原话："这个横屏的按钮，
+   在点击之后，能不能把下面那个横屏手机的变成实体白呀，竖屏的手机不变"）。那枚宽圆角矩形是
+   iconfont 把描边转成填充轮廓的产物 = 一条外轮廓 + 一条内轮廓拼成的环，中间是空的，
+   所以"实体白"不是加粗描边能得到的（试了 stroke-width 30，墨迹率 4.2% → 4.2%，等于没动）。
+   正确做法是把原 d 里跟在第一个 z 之后那条内轮廓（`m1711 -123 …z`，相对上一条子路径起点
+   M3195 4089 → 绝对 (4906, 3966)）**单独再画一遍并填色**，空洞就满了：那块屏幕的白色覆盖率
+   实测 10.7% → 56.2%（outputs/shoot_icons2.py）。
+   默认 opacity:0（竖屏仍是空心描边），`.land` 时淡入——用 opacity 不用 display，是为了
+   点下去那一下是渐变而不是闪。厂商原有的三条路径一个字没改，这条是**新增**的覆盖层。 */
+#rotate .fill-land{opacity:0;transition:opacity .18s ease}
+#rotate.land .fill-land{opacity:1}
+#rotate .icon{
+  width:36px;height:36px;display:block;color:#fff
+}
+/* 分隔线：上面 dock 里那条的样式**整条复用**，只是把选择器扩到弹窗的菜单（用户："手机端时这个
+   照片按钮和聊天按钮中间怎么没有分割线，上面都有"）。注意 dock 那条本身是
+   **桌面隐藏、`html.touch` 才显示**——这里跟着一起，才真叫"和上面一样"。
+   1px × 22（44 的行上下各 margin 11）渐变，落在两格中间正好是 l=50，与 dock 第一条同位。 */
+#dock .dsep,#umenu .dsep{
+  display:none;width:1px;margin:11px 0;pointer-events:none;
+  background:linear-gradient(180deg,transparent,rgba(255,255,255,.30) 24%,rgba(255,255,255,.30) 76%,transparent)
+}
+html.touch #dock .dsep,html.touch #umenu .dsep{display:block}
+/* [v2.20] 音符常亮白（不再有 75% 暗态）；暂停只用一条斜线划掉表示 */
+#music{width:44px;display:grid;place-items:center;opacity:1;color:#fff;transition:color .18s ease}
+#music .icon{width:19px;height:19px;fill:currentColor}
+#music.muted{color:rgba(255,255,255,.42)}
+/* [v2.55] 重播开场动画：排在「横屏/竖屏」与「音符」之间，同样 44px 一格。
+   [v2.66] 图标改为内联 SVG（同音符图标），零请求、与页面同帧出现；颜色用 currentColor 继承这里的白。 */
+#replay{width:44px;display:grid;place-items:center;opacity:.82;color:#fff;transition:opacity .18s ease}
+#replay:active{opacity:1}
+/* 注意：这个 SVG 的画布里有 48% 的透明留白（图形只占 52%，实测 100×100 里墨迹 52×52）。
+   [v2.66] 图标已**内联**进 HTML（和音符图标一样，零网络请求、和页面同帧出现），
+   路径数据取自 assets/andone.svg，一字未改，只把 fill 从黑色改成 currentColor。
+   盒子 36px 时肉眼看到约 18.7px（36 × 52%），比音符图标（19px）略小一点。 */
+#replay .icon{width:36px;height:36px;display:block;color:#fff}
+
+/* ===========================================================================
+   [v2.85] 上传按钮 + 液态玻璃弹窗
+   材质一行都不新写：两颗都挂 .glass[data-gf]，由同一个 glassButtons() 生成位移图、
+   同一个 .gsheen/.grim 补高光和亮边，所以折射、边缘色散、内发光和左边三个按钮同源。
+   这里只定形状和排版。
+   =========================================================================== */
+#upl{
+  position:relative;flex:0 0 auto;width:44px;height:44px;border-radius:22px;
+  display:grid;place-items:center;color:var(--ink);cursor:pointer;
+  opacity:.82;transition:opacity .18s ease
+}
+#upl:active,#upl.open{opacity:1}
+/* feiji.svg 实测：200px 画布里墨迹 106×92（占 53%×46%），与重播图标（53%）同一档，
+   所以盒子同样给 36px，肉眼看到约 19px，和旁边的按钮齐平。 */
+#upl .icon{width:36px;height:36px;display:block;color:#fff;pointer-events:none}
+/* [2026-12-11 末] 飞机键做成**两态**（用户："原本的要保留，我的意思是点击之后，再采用这个
+   新的右边的这个"）：默认还是厂商那 5 条描边轮廓，点开弹窗（#upl.open）才交叉淡入成
+   "反相实心"（机身填白、原来那几条线的位置变透明，见 HTML 里那条 evenodd 路径的注释）。
+   两组几何都在文档里，靠 opacity 换——不用 display:none，是为了那一下是 0.18s 的淡入淡出
+   而不是闪；也不用 <mask>：mask 的 id 引用一旦失效会退化成一颗实心白方块。
+   两组都继承 currentColor，所以图标亮度仍跟着 .icon 的 color 走。 */
+#upl .pln-line, #upl .pln-solid{transition:opacity .18s ease}
+#upl .pln-solid{opacity:0}
+#upl.open .pln-line{opacity:0}
+#upl.open .pln-solid{opacity:1}
+/* 弹窗。用 visibility+opacity 隐藏而**不是 display:none**：
+   display:none 的元素量不到尺寸，位移图（feImage 按 offsetWidth/Height 现生成）就会是空的，
+   点开那一帧玻璃是"没折射的平板"，动画中途还会闪一下。隐藏态照样能量 → 开合全程材质正确。
+   transform 只缩到 .94，形变期间位移图与盒子的失配肉眼不可见。
+   宽度史：216 → 205（2026-12-10）→ 200（同日）→ 菜单屏 88 → 100 → **菜单屏 101 / 表单屏 200**。
+   101 是抄 `#dock` 抄出来的，不是拍的。他连着四句：
+   "跟上面的音乐播放按钮和重播一次的按钮一样长"、"最左侧和最右侧太窄了，你看看上面的按钮就不会"、
+   "距离跟左上角的那个音乐按钮图标按钮那一块对齐"、"照片图标和聊天图标也是跟上面一样保持一致的大小"。
+   实测 `#dock` = 146×44、`padding:0 6px`、两枚 1px `.dsep` → 三格落在 l=**6 / 51 / 96**。
+   于是胶囊 = 6 + 44 + 1 + 44 + 6 = **101**，两格同样落在 l=6 / 51；中间那 1px 就是 dock 那条
+   `.dsep`（**样式整条复用**，同样只在 `html.touch` 下显示——桌面本来也没有）；
+   图标盒子跟着从 46 收到 **36**，与 `#upl`/`#replay` 的 `.icon` 同一个数
+   （`#music .icon` 是 19，因为那张 SVG 墨迹铺满画布，对齐要看可见尺寸不能只看数字）。
+   那 6px 的内缩加在 `#umenu{padding:0 6px}` 而不是 `#upanel` 上，因为面板的 padding 归 0 是
+   上一轮为了表单屏对齐才做的，动它会把表单屏一起改掉。
+   表单屏必须还是 200（101 里塞不下 textarea 和送出键），所以宽度是**两态**：
+   `#upanel{width:101px}` + `#upanel.wide{width:200px}`，由 `showMenu()/showForm()` 挂摘。
+   实测（390×844 / DPR3，outputs/verify_menu.py）：
+     菜单屏 101×44 —— 两颗按钮各 44×44（左 l=6、右 l=51），图标盒子 36px；
+     表单屏（文字档）200×**179** —— 9 + 标题 40 + `.ubox` 74 + 3 + 送出行 42 + 11；
+       出提示时 +49 = 228（同日更早的几个值是 244 → 237 → 201，一路是他三次让收高度收到的，
+       179 这一档的口径是"写入框正好两行"）；
+     `.ubox` 174×74、送出文字右缘离面板右缘 27px，两屏都零横向溢出（scrollWidth == clientWidth）。
+   面板自己的 padding 归 0（胶囊要顶到两端），内缩挪进 `#uform{padding:9px 11px 11px}`
+   —— 左中右与上下都与旧的 7+2 / 7+4 逐位相等。送出键抬高那次改的是 `.ubox{margin-bottom}`，
+   见 `#uform` 与 `.ubox` 两条注释。 */
+/* 定位仍是 **right:0**（挂在飞机珠正下方）。中间试过一次 `left:0` 让胶囊贴到 dock 的左边缘，
+   他否了："我说的是格式对齐，不是完全要在他的下面，弄回原来的飞机按钮图标的下面"——
+   要**对齐的是格式**（44 的格宽、6px 两端留白、1px 节奏位、36 的图标盒），不是位置。
+   滚动条也按他要求去掉：**保留 overflow-y:auto**（表单屏在小屏 + 软键盘顶起来时还得能滚），
+   只把条本身藏掉（`scrollbar-width:none` 走 Firefox 标准、`::-webkit-scrollbar{display:none}`
+   走 Chrome/Safari/安卓 WebView）。真滚不动了再回来改成 `overflow:hidden` + 内部滚动，别先砍功能。 */
+#upanel{
+  position:absolute;top:calc(100% + 10px);right:0;z-index:8;
+  width:101px;max-height:calc(100dvh - 92px);overflow-y:auto;
+  scrollbar-width:none;-ms-overflow-style:none;
+  border-radius:22px;padding:0;color:var(--ink);
+  transform-origin:top right;-webkit-overflow-scrolling:touch;touch-action:auto;
+  opacity:0;visibility:hidden;transform:translateY(-8px) scale(.94);
+  transition:opacity .22s ease,transform .26s cubic-bezier(.22,1.1,.36,1),visibility 0s linear .26s
+}
+#upanel.open{
+  opacity:1;visibility:visible;transform:none;
+  transition:opacity .22s ease,transform .26s cubic-bezier(.22,1.1,.36,1),visibility 0s
+}
+/* [2026-12-11 末] 这一屏之间的切换**保持硬切**。当天加过一版 "duang" 回弹
+   （用 transform 假装胶囊被拉开成卡片：scaleX .52 → 1.06 → 1，440ms），
+   做完他当场撤掉："还是算了，不要这个动画效果了，恢复原状，不需要过渡动画"。
+   已删干净（CSS 关键帧、.duang 类、duangOnce 与 animationend 全摘），
+   文案「写一段祝福」保留。想看那版怎么写的：`git show 7375d8f` 之后的工作区改动没入库，
+   留档在 outputs/verify_duang.py（它验的是"钉帧读 scale"这套办法）。
+   宽度两态依旧**没有过渡**：宽度过渡 = 一路 resize = 一路重建位移图（实测贵 2.7 倍）。 */
+/* 表单屏要 200 才塞得下写入区与送出键，所以宽度是两态。
+   **不写 width 过渡**：宽度过渡 = 一路 resize = 一路重建位移图（实测每帧重写比只挂链贵 2.7 倍），
+   而 88→200 这一跳本来就是"换屏"，硬切比拉长更像换屏，也不会把玻璃拽变形。 */
+#upanel.wide{width:200px}
+/* 写不出"没有滚动条但仍能滚"的标准写法，只能两家都喂：面板这一条 + textarea 的 scrollbar-width。
+   （框里现在**没有字数上限**（2026-12-11 末"不需要设置上限"），而框高仍钉 50px = 两行，
+   所以长文只能靠框内滚动看——滚动条必须藏、但绝不能再把 `overflow` 关掉，
+   否则"写了 800 字却看不见后半段"就变成一个真的坏掉的行为。） */
+#upanel::-webkit-scrollbar{display:none;width:0;height:0}
+/* 弹窗里的文字靠 .tshadow（§12.3 那套可读性手段）而不是加深玻璃底色：
+   底色一改就和左边三个按钮不同源了。真嫌亮就再加一层 scrim，别动 .glass。 */
+/* [2026-12-11] 菜单这一屏只剩图标，并且做成**和 #dock 同一格式的胶囊**。用户连着点：
+   "就跟上面的按钮一样保持一样的高度，一样的布局好吧，一样的两边圆弧"、
+   "不要这么长了，跟上面的音乐播放按钮和重播一次的按钮一样长就好啦"、
+   "最左侧和最右侧太窄了，你看看上面的按钮就不会"、"照片图标和聊天图标也是跟上面一样保持一致的大小"。
+   于是：面板 **101×44**、两端整圆（radius = 44/2 = 22）、两颗按钮各 **44×44**，
+   `#umenu{padding:0 6px;gap:1px}` —— 6 与 1 都是抄 `#dock` 的（实测它 `padding:0 6px` + 两枚
+   1px `.dsep`，三格落在 l=6 / 51 / 96）。**对齐的是这套格子节奏，不是屏幕位置**：
+   面板仍 `right:0` 挂在飞机珠下面（他把 `left:0` 那版打回来了，理由见上面那条注释）。
+   图标盒子跟着收到 **36px**（与 `#upl`/重播同尺寸，见下一条注释）→ 44 的格子四周各余 4px，
+   不再需要靠"溢出 1px 空白"救尺寸；`.urow{overflow:hidden}` 留着只是给 :active 高亮做圆角兜底。 */
+#umenu{display:flex;gap:0;padding:0 6px}
+.urow{
+  flex:1;height:44px;overflow:hidden;
+  display:flex;align-items:center;justify-content:center;border-radius:22px;
+  color:#fff;cursor:pointer;
+  /* background = 按压反馈（只在 :active，见下条）；opacity/transform = 进场，延迟走 --d。
+     写成一条 transition 而不是两条，是因为 transition 是简写、后一条会整条覆盖前一条 */
+  transition:background .16s ease,opacity .3s ease var(--d,0s),
+             transform .34s cubic-bezier(.22,1.1,.36,1) var(--d,0s)
+}
+/* 灰色的**悬浮**高亮按用户要求删了（"鼠标悬浮也不需要有灰色的特效"）——dock 上那三枚
+   本来也没有 hover 底色，只改图标明暗，所以这里删掉才真的"和上面一样"。
+   :active 留着：手机上按下去总得有个反馈，而它只在按住的那几十毫秒出现，桌面悬浮看不到。 */
+.urow:active{background:rgba(255,255,255,.10)}
+/* 图标盒子 **36px**，与上面那排一模一样：`#upl .icon`、重播、音符都是"44px 一格 + 36px 盒子"。
+   这里曾经是 46——用户 2026-12-10 连说两次"再大一点"（30→38→46），但那一版整行还带着文案，
+   图标要比旁边的文字有分量；现在这一屏是 dock 的兄弟，他 2026-12-11 说
+   "照片图标和聊天图标也是跟上面一样保持一致的大小"，所以回到 36。
+   zhaopian / wenben 的墨迹占画布 51%×42% / 50%×42% → 36 的盒子看到约 18px，
+   与 feiji（200 画布墨迹 53%×46%，36 盒子≈19px）同一档，肉眼齐平。 */
+.urow .icon,.uhead .icon{width:36px;height:36px;flex:0 0 auto;color:#fff;pointer-events:none}
+/* 进场：两个图标淡入 + 上浮，左右各错 80ms。初始态只写在 no-preference 里，
+   所以 prefers-reduced-motion 下这条压根不生效、图标直接就位（§12.4）。
+   文案没了，原来挂在那两行字上的"逐字升起"挪到表单标题（见 SplitText / showForm）。 */
+@media (prefers-reduced-motion:no-preference){
+  #umenu .urow{opacity:0;transform:translateY(14px)}
+  #upanel.open #umenu .urow{opacity:1;transform:none}
+}
+#u-photo{--d:.06s}
+#u-text{--d:.14s}
+/* 位移图的"边缘"是按 min(宽,高)×7% 算的：44px 的小珠上只有 3px 参与折射，
+   200×~160 的弹窗上摊到整块（实测 edge≈5px），字底下那颗亮星会被折成彩色条纹。
+   材质一行不改（用户要求同一套玻璃），按 §12.3 的老办法只把文字阴影加重一档。
+   `.urow b` 那半条已经随菜单文案一起删掉，这里管的是表单屏的标题。 */
+#upanel .uhead b{
+  text-shadow:0 1px 2px rgba(0,0,0,.85),0 0 9px rgba(6,8,15,.92),0 0 22px rgba(6,8,15,.7)
+}
+/* 面板自己的 padding 挪到这里来了（菜单那一屏要顶到胶囊两端，不能有内缩）。
+   9/11/11 = 原来 `#upanel` 的 7px 加上这里的 2/4/4，逐位相等 → 表单屏当时一个像素没动。
+   [2026-12-11 末] 中间我错把这里改成 `9px 11px 3px` 来"抬高送出键"——**抬错了**：
+   送出键的位置由它**上面**的内容决定，砍下内缩只会让面板底边贴到字上，看起来反而更沉。
+   所以这里恢复 11，真正的抬法在 `.ubox{margin-bottom}` 那一条（10 → 3）。 */
+#uform{display:none;padding:9px 11px 11px}
+#uform.on{display:block}
+/* [2026-12-11 末] 标题**居中**（用户："「写一段祝福」和「分享一张照片」这两段文本要居中"）。
+   第一版是"右边补一根和返回键等宽的假栏（`::after{flex:0 0 28px}`）+ 标题 flex:1 text-align:center"，
+   文字档 5 字量到 off=0，但**图片档 6 字（分享一张照片）比中间那格还宽**，flex 项缩不下去
+   （`white-space:nowrap`）就把假栏往右顶，实测 off=3.2 —— 假栏这套只在"标题不超过可用宽"时成立。
+   所以改成**三列对称网格**：`28px minmax(0,1fr) 28px`，中线的两边分别是返回键和一根等宽的占位格，
+   列间距同一个 `column-gap:8px` → 中间那格自己就以面板中线对称；
+   **那个 `minmax(0,…)` 是必须的**：光写 `1fr` 时网格轨道的下限是内容的 min-content，
+   6 个字的「分享一张照片」比 94px 的中间格还宽，轨道会被字撑大、整组往右溢，实测仍偏 3.2px；
+   写上 `minmax(0,1fr)` 格子才固定 94，字比格子宽时 `text-align:center` 的单行 nowrap
+   会**左右对称地溢出**，中线不偏。返回键还是贴左，只是字跑到中间。
+   不用 `position:absolute + translateX(-50%)`：那会让标题脱离文档流，`.uhead` 的高就没人撑了
+   （现在 40 = 4 + 28 + 8 是标题行自己占出来的）。 */
+.uhead{display:grid;grid-template-columns:28px minmax(0,1fr) 28px;align-items:center;column-gap:8px;
+  padding:4px 6px 8px;color:#fff}
+.uhead::after{content:''}
+/* 表单屏的用字（标题 / 送出 / 框内提示 / **用户自己打的正文**）都是东方大楷 XMasKai。
+   前三处是 2026-12-11 跟着文案搬进来的；第四处是他同日末点名要的（"输入的文本的字体也要采用跟
+   「写一段祝福」一样的字体"）——早先这一条是**故意不写**的，因为 343 码位的子集只够页面自己的文案，
+   用户打的字会一半楷体一半黑体。现在子集重裁到 1812 码位（知乎语料前 1500 常用字 + 站内全部文案，
+   见上面 @font-face 那段注释），才敢把 #u-body 一起写进来。
+   字重一律写 400：这支字体只有一档，写 600 会让浏览器**合成假粗**，毛笔边锋糊成一团。
+   标题/送出/提示的字号各上调半号到一号、字距加宽：楷体的撇捺比黑体宽、视觉尺寸偏小。 */
+.uhead b,.usend b,#u-note,#u-body{font-family:"XMasKai",-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  font-weight:400}
+/* SplitText 拆出来的每个字。inline-block 是必须的：inline 元素不可变换，transform 会没反应。 */
+#u-title .sc{display:inline-block;will-change:transform,opacity}
+.uhead b{font-size:16px;letter-spacing:.045em;white-space:nowrap;text-align:center}
+/* 返回键：**底下那层灰蒙版整块删掉**（用户："不要按钮底下那层灰色的蒙版"）——
+   没有底，就没有什么可圆、可填的，所以 background / border-radius / font-size / line-height
+   一起清掉，只剩一个裸图标，颜色跟着 .uhead 的 currentColor 走（与标题同白）。
+   按压反馈改用透明度：dock 上那三枚本来也是只用明暗（`#rotate:active{opacity:1}`、
+   `#music.muted` 调 opacity），不出现任何色块，这样才和上面一致。 */
+.uback{
+  flex:0 0 auto;width:28px;height:28px;border:0;background:none;padding:0;
+  color:#fff;cursor:pointer;display:grid;place-items:center;transition:opacity .16s ease
+}
+/* 28px 盒子 → 可见墨迹约 8×15（这枚占画布 28%×53%），和 16px 的楷体标题齐平。
+   注意上面 `.uhead .icon` 那条是 36px（给整排图标定的通用尺寸），这里按 .uback 的特异性盖回 28;
+   要更大气味就把这里改成 36 → 可见约 10×19。 */
+.uback .icon{width:28px;height:28px;display:block;color:#fff;pointer-events:none}
+.uback:active{opacity:.55}
+/* 预览容器：**不描边、不垫底色**（用户要的），底板就是一张紧贴在图外面的壳——
+   padding:0、无 background、无那圈 1px 亮边，圆角由 overflow:hidden 直接切图片自己。
+   横图/竖图/方图都按原比例完整显示（见下面 img 的 max-* 夹取）。 */
+/* [2026-12-11 末] **预览容器钉成 50px 高**（用户："分享图片那一块，弹窗不要随着图片自适应，
+   高度固定和这个祝福的这个面板一样高，图片要自适应大小"）。
+   关键是这一条 `--ph` 而不是给 `.ubox` 或面板写死：文字档里 `.ubox` = 12 + 50 + 12 = 74，
+   图片档把内缩让给图（下面 `#uform.imgmode` 两条）= 0 + 74 + 0 = **同样 74**，
+   面板两屏都是 9 + 标题 40 + 74 + 3 + 送出行 42 + 11 = **179**，逐像素相等。
+   原来 `#u-shot img{max-height:min(58vh,320px)}` 是让**图决定框**——一张竖长聊天截图能把面板撑到 449，
+   现在换成图去适配框：`object-fit:contain` + `max-height:var(--ph)`，横图竖图方图都等比缩到这里面，
+   一像素都不裁，只是变小。 */
+#u-shot{--ph:50px;position:relative;margin:0;padding:0;border-radius:12px;overflow:hidden;height:var(--ph);
+  display:none;place-items:center}
+/* [2026-12-11 末] 这里原本有一颗"移除这张图"的按钮：先是贴在预览图右上角的红色 ✕，
+   后来换成用户给的 删除.svg 并搬进送出行、与「送出」同一中线水平居中。他紧接着有一句
+   "算了，图片这一块不需要删除图标了。不需要删除了"，于是**整条删除**（HTML/CSS/JS 都不留），
+   不要"先藏起来以后再说"。这一屏退出与换图的办法回到：返回键回菜单、点相机重选一张覆盖、
+   飞机键关弹窗；出错那一路本来就会 dropShot() 自己把预览撤掉。
+   取证脚本 outputs/verify_nodesc.py（页面里查不到那颗按钮、那个已删的显隐类、那枚 svg 文件名才算过）。 */
+#u-shot.on{display:grid}
+/* [2026-12-11 末] 图片档把 `.ubox` **上下**那 12px 内缩整个让给图（左右仍留 12）：
+   高度预算一分没多——旧的是 12 + 50 + 12 = 74，现在是 0 + 74 + 0 = 74，面板仍然 179，
+   可同一张图大一倍多：1200×620 的横图从 96.8×50 变 143.1×74，竖屏聊天截图从 23.1×50 变 34.2×74。
+   `padding:0 12px` 而不是 `margin:-12px`：负上边距会在"正在传 / 出错"那行提示出现时
+   把图拽到提示文字上面压住它；去掉内缩则只是往下长，`#u-note` 自带的 7px 下间距还在，永远不叠。
+   类由 `showForm()` 挂摘（与 `#u-shot.on` 同一处判断），切回文字档自动回落 50。 */
+#uform.imgmode .ubox{padding:0 12px}
+#uform.imgmode #u-shot{--ph:74px}
+/* object-fit:cover 会把截图裁掉一块——聊天/游戏截图的看点往往就在边上，不能裁。
+   现在由 max-width/max-height 夹住、宽高自动按比例走：整张全在，一像素都不少。 */
+#u-shot img{display:block;width:auto;height:auto;max-width:100%;
+  max-height:var(--ph);object-fit:contain}
+/* 内边距四边对齐（原来底部留了 26px 给"贴在框底的那行提示"——提示已经不在那儿了，
+   那 26px 就变成用户说的"图片下方一大块空白"）。
+   min-height 也去掉：文字档的高度由 textarea 自己撑，图片档由预览图撑。
+   [2026-12-11] 这块不再是玻璃（.glass/data-gf 与那份 gf-ubox 滤镜都已删），
+   所以 `border-radius` 一并去掉——没有底就没有可切的角；`position:relative` 留着当锚
+   （右上角那颗红叉已经整条删除，见下面 #u-shot 之后那段注释，这一格暂时没别的东西要贴）。
+   照片的圆角由 `#u-shot{border-radius:12px;overflow:hidden}`
+   自己管，跟材质无关。 */
+/* [2026-12-11 末] `margin-bottom:10px → 3px` 才是"把送出键抬高"的正确旋钮：
+   它是送出键上面唯一的空隙（`.ufoot` 自己只有 2px 上内缩），砍这里等于整行往上走 7px，
+   面板同时矮 7（244 → 237），下方留白原封不动 → 看着就是"抬起来了"。
+   （对比：改 `#uform` 的下内缩只会把面板底边拽到字脚下，反而显得更沉——我第一趟就是这么错的。） */
+/* [2026-12-11 末] `min-height:74px` 是"提示改成绝对定位"带出来的必须补的一条：
+   提示以前在文档流里，等于给这一格兜了个底；改成盖上去之后，**图片档出错那一下**（选了个非图片文件：
+   textarea 不显示、没有预览图、提示出流）这一格会塌成 0 高，实测面板从 179 掉到 105。
+   74 = 12 + 50 + 12 = 0 + 74 + 0，与两屏正常态同一个数，`box-sizing:border-box` 已在 `*` 里全局开着。 */
+.ubox{position:relative;min-height:74px;margin:0 2px 3px;padding:12px}
+/* 写字的地方透明地躺在玻璃上——边框、圆角、内发光全是 .glass/.grim 的，
+   所以这里一个 border 都不写，也就没有"聚焦变黄边"这回事。
+   [2026-12-11 末] 高度钉成 **50**（一路是 108 → 72 → 50）：他"这个面板不用这么大"选只缩高度，
+   后来又说"能写两行文本就够了"。为什么必须写成显式 px、并且 `min-height` 与 `height` 一起写：
+   textarea 带 `rows="5"`，框高本来是**被字号撑出来的**（5 × 14 × 1.55 = 108.44），
+   不显式钉住的话，改字号、改 rows、改字体都会把整块面板拽大拽小（下面 16px 那条就撞上过）。
+   50 = 16px × 1.55 ≈ 2 行，超出就在框里滚（滚动条已藏），不会把面板撑高。
+   连带效果：面板 237 → 201 → **179** = 9 + 标题 40 + 写入区 74(12+50+12) + 3 + 送出行 42 + 11。 */
+/* [2026-12-11 末] **`font:inherit` 这一条删掉了**：textarea 的用户代理字体（等宽）本来靠它盖掉，
+   但 `font` 是简写，会把上面 `.uhead b,.usend b,#u-note,#u-body` 那条的 `font-family` 一起重置回
+   inherit——而 `#u-body` 是 id 选择器，权重更高，结果就是"楷体写了却不生效"。
+   现在改成只写要用的长句（family/weight 交给上面那条，这里管 size/leading/color）。
+   高度仍是显式 px：`rows="5"` 会让框高被字号撑着，50 = 16px × 1.55 ≈ 2 行，超出在框里滚。 */
+#u-body{
+  display:block;width:100%;min-height:50px;height:50px;border:0;outline:none;background:transparent;
+  color:#fff;font-size:14px;line-height:1.55;resize:none;overscroll-behavior:contain;
+  user-select:text;-webkit-user-select:text;touch-action:auto;padding:0;margin:0;
+  scrollbar-width:none;-ms-overflow-style:none
+}
+#u-body::placeholder{color:rgba(244,241,232,.34)}
+/* [2026-12-11] 触屏上把字号提到 **16px**：iOS/微信在聚焦「字号小于 16px 的可编辑控件」时会
+   **缩放整个页面**去放大输入框（maximum-scale=1 也拦不住它），那一下缩放+回弹就是他看到的
+   震荡之一。16px 是这个自动放大的门槛，越线就不放大。只压 html.touch，桌面仍是 14px。
+   代价本来会有 15.6px：textarea 带着 `rows="5"`，**框高原本是被字号撑出来的**
+   （5 × 14px × 1.55 = 108.44），改 16px 就变 124 → 面板 237 → 253。所以顺手把高度钉成
+   `height:108px`（见上一条 #u-body），框高与字号解耦，面板当时回到他核过的 237
+   ——同日末他把高度收到 72，面板 201，那条钉法仍然有效（`height` 现在写的是 72）。 */
+html.touch #u-body{font-size:16px}
+#u-body::-webkit-scrollbar{display:none;width:0;height:0}
+/* 提示住在**用户要打字的那个位置**——玻璃框里的第一行，光标落点正上方，读起来像 placeholder。 */
+/* [2026-12-11 末] 改成**绝对定位盖住写入区**（用户："出现提示时不要把面板往下顶"，
+   给的方案是"提示直接盖住写入区，打字即恢复"）。原来它在文档流里：`.ubox` 只有 74px，
+   而"两行正文 50 + 两行提示 49"= 99px 装不下，于是提示一来面板 179 → 228（三行 249）——
+   那 49px 就是被他看见的"往下顶"。现在：
+   ① 提示钉在 `.ubox` 的 content 区（`top/left/right:12px`，正好压在 textarea 那 50px 上），
+      `max-height:50px` + 藏滚动条 → **面板一寸不涨**，三行的长提示在提示里自己滚；
+   ② 有提示时给 `#uform` 挂 `hasnote`，把正文的 `color/caret-color` 转透明——
+      用 `visibility:hidden` 会把 textarea **一起变成不可聚焦**（"打字即恢复"当场失效），
+      `color:transparent` 只藏字不藏焦点；`input` 事件里原有那句 `if (note.textContent) say('')`
+      就是"一敲键盘提示让位"的那条路，没动过；
+   ③ 提示不能挡住手指：`pointer-events:none` 保留，点击照样落到 textarea 上。
+   颜色全粉（他那句"已经挂到墙上啦"就是 tone-ok）：ok 用浅一档 `--rose`，报错用深一档 `--rose-bad`，
+   `--gold` 从这一屏退出（金色留给树和散字）。要退回成功=金，只改倒数第一行。 */
+#u-note{position:absolute;left:12px;right:12px;top:12px;z-index:2;margin:0;max-height:50px;
+  overflow-y:auto;overscroll-behavior:contain;touch-action:auto;scrollbar-width:none;
+  -ms-overflow-style:none;font-size:14px;line-height:1.5;letter-spacing:.03em;color:var(--rose);
+  text-shadow:0 1px 2px rgba(0,0,0,.8);pointer-events:none}
+#u-note::-webkit-scrollbar{display:none;width:0;height:0}
+#u-note:empty{display:none}
+#uform.hasnote #u-body{color:transparent;caret-color:transparent}
+#u-note.tone-bad{color:var(--rose-bad)}
+#u-note.tone-ok{color:var(--rose)}
+/* [2026-12-11 末] 右内缩 6 → **0**：送出的位置由「`#uform` 的 11 + 这条 + `.usend` 的右内宽」
+   三段加出来，旧值合计 11+6+22 = **39px**（字右缘到面板右缘）。他"往右移动一点"，
+   要的是 27，所以这条让 6，剩下的 11 是外壳内缩（与标题行、写入区同一竖线），不再让。 */
+.ufoot{display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:2px 0 2px 6px}
+/* 送出键 = **纯文本按钮**（2026-12-11 用户："送出按钮也是，不要叠一层也太玻璃了，有文本按钮就好"）：
+   没底色、没边框、没圆角、没那两层蒙皮，字交给 `.usend b`（东方大楷 400 / 15.5px）。
+   三步演变都在这条注释里：金色渐变（第四种材质）→ 2026-12-10 改成和左边一样的玻璃 → 现在退成文本。
+   `background:none` + `appearance:none` 是**必须写的**：没有 .glass 兜着之后，
+   `<button>` 的用户代理样式（iOS Safari 会画一颗浅灰胶囊）就会露出来。
+   min-width/min-height 留着——进度回显（4% / 97% / 已送出）在里面换字，尺寸不能一跳一跳。 */
+.usend{
+  position:relative;border:0;background:none;padding:9px 16px 9px 20px;cursor:pointer;
+  -webkit-appearance:none;appearance:none;
+  min-width:78px;min-height:38px;
+  /* 对齐改成 flex-end：字是 33.9 宽、框是 78 宽，居中会让字右边再多出 4px 的余量
+     （实测 31.1 而不是 27）。**这条必须写在下面那行原位**——同一个块里 `justify-content`
+     写两次是"后写的赢"，我第一次把它加在 min-width 那行反而整条失效（同一个类名撞车的老坑）。
+     进度回显（4% / 97% / 已送出）也跟着右对齐，与"送出"同一条竖线。 */
+  display:inline-flex;align-items:center;justify-content:flex-end;
+  color:#fff;font:inherit
+}
+.usend b{position:relative;z-index:2;font-size:15.5px;letter-spacing:.06em;
+  text-shadow:0 1px 2px rgba(0,0,0,.85),0 0 9px rgba(6,8,15,.92)}
+.usend:active{transform:translateY(1px)}
+.usend[disabled]{opacity:.5;cursor:default;transform:none}
+/* 玻璃框的高度由内容撑开：图片档里 #u-shot 出现，文字档里是 textarea，
+   两种都不需要额外的下划线/状态行。 */
+/* [v2.10] 液态玻璃按钮（原生移植 React Bits GlassSurface 的 svg 路径）：
+   backdrop-filter 挂 SVG 位移滤镜，边缘把背后的星云/雪花折进来、中心保持平静；
+   sheen/rim 两层补斜向高光和亮边。位移图由下方 glassButtons() 按实际尺寸现生成。
+   不支持 backdrop-filter:url() 的内核（Safari/Firefox）留在磨砂兜底外观。 */
+.glass{overflow:hidden;isolation:isolate}
+.glass .gfx{position:absolute;inset:0;width:100%;height:100%;opacity:0;pointer-events:none;z-index:-1}
+.glass .gsheen,.glass .grim{position:absolute;inset:0;border-radius:inherit;pointer-events:none}
+.glass .gsheen{
+  background:linear-gradient(135deg,rgba(255,255,255,.14) 0%,transparent 42%,transparent 64%,rgba(255,255,255,.05) 100%)
+}
+.glass .grim{
+  padding:3px;
+  background:linear-gradient(150deg,rgba(255,255,255,.34),rgba(255,255,255,.03) 45%,rgba(255,255,255,.02) 60%,rgba(255,255,255,.18));
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor;
+  mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)
+}
+/* 磨砂兜底（Safari/Firefox/JS 没跑）：组件 fallback 档的外观 */
+.glass{
+  background:rgba(255,255,255,.07);
+  backdrop-filter:blur(12px) saturate(1.4) brightness(1.04);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255,255,255,.30),
+    inset 0 -1px 0 0 rgba(255,255,255,.08),
+    0 0 2px 1px rgba(255,255,255,.28) inset,
+    0 0 12px 3px rgba(255,255,255,.10) inset,
+    0 4px 16px rgba(17,17,26,.06),
+    0 8px 24px rgba(17,17,26,.06),
+    0 16px 56px rgba(17,17,26,.06)
+}
+/* SVG 路径生效时换组件 svg 档的外观（0.1 黑 tint + 内外阴影）。
+   组件默认的内发光是 10px/4px——给 320×76 的大玻璃板调的；44px 小球上会糊成灰雾，
+   这里把第二层缩到 5px/2px，只留细亮边和轻微内晕。 */
+.glass.glive{
+  background:rgba(0,0,0,.10);
+  box-shadow:
+    0 0 2px 1px rgba(255,255,255,.35) inset,
+    0 0 5px 2px rgba(255,255,255,.12) inset,
+    0 4px 16px rgba(17,17,26,.05),
+    0 8px 24px rgba(17,17,26,.05),
+    0 16px 56px rgba(17,17,26,.05),
+    0 4px 16px rgba(17,17,26,.05) inset,
+    0 8px 24px rgba(17,17,26,.05) inset,
+    0 16px 56px rgba(17,17,26,.05) inset
+}
+/* CSS 旋转兜底：整个 body 顺时针转 90°，宽高由 JS 按 visualViewport 实时写
+   （iOS 的 vh 含工具栏，按它量会拉伸画布）。输入坐标在 toLocal 里反算。 */
+html.rotl body{transform-origin:0 0;transform:rotate(90deg) translateY(-100%)}
+/* [v2.68] 兜底档：整个 body 被 CSS 转 90°，浏览器仍当竖屏，所以横向定位只能用 vw/vh 里
+   指向"旋转后宽度"的那一支。字号原先这里单独一档（上限 47px，与 --fs-flower 统一），
+   [2026-12-13] 起并到下面那条横屏 clamp 里，两处同一个数，不再各写各的。 */
+html.rotl #corner{
+  left:calc(var(--sa-l) + 18px);right:auto;width:max-content;transform:none;
+  top:calc(var(--sa-t) + 10px)
+}
+/* [v2.80] 手机横屏单独一档字号。47px 在 844×390 的横屏里占了 12.1% 的屏高
+   （竖屏 39px 只占 4.6%），视觉上重得离谱。改成按屏高算：844×390 下约 34px，
+   占比降到 8.7%；平板上限 40px。桌面不受影响（这条只压 touch + landsc）。
+   [2026-12-13] 他看过实拍还是嫌大（"**横屏的 Merry Christmas 这个字太大了 缩小一点点**"）：
+   系数 8.8 → **7.7vh**、上限 40 → **32px**。844×390 下实测 34.3 → **30.1px**（占屏高 8.8% → 7.7%，
+   净缩 12%，一行照旧放得下）；只压手机横屏，竖屏 39px 与桌面 47px 一个数没动。
+   旋转兜底那档（上面 html.rotl）跟着对齐成同一个 clamp：真横屏时它本来就被这条按特异性盖掉，
+   留着旧数字只会让人以为兜底另有尺寸。 */
+html.rotl #corner,
+html.touch.landsc #corner{
+  font-size:clamp(18px,7.7vh,32px)
+}
+/* [v2.9] 文字模式照片墙（右 3/5）：原生移植 React Bits DriftWall ——
+   列竖直漂移（相邻列反向）、透视倾斜、指针视差、悬停浮起去暗、边缘溶入背景。
+   [v2.11] 容器不再 left:40% 一刀切：它铺满全屏，平面中心放在 62%，越到文字区的那几列
+   靠横向遮罩渐隐——照片能飘到字这边，但字那一带只剩两三成不透明度，不挡读字。 */
+#wall{
+  position:fixed;z-index:2;left:0;top:0;right:0;bottom:0;overflow:hidden;
+  pointer-events:none;opacity:0;transition:opacity .7s ease;
+  -webkit-mask-image:
+    linear-gradient(90deg,transparent 4%,rgba(0,0,0,.20) 18%,rgba(0,0,0,.55) 32%,#000 46%,#000 86%,rgba(0,0,0,.5) 95%,transparent 100%),
+    linear-gradient(180deg,transparent 0%,#000 9%,#000 91%,transparent 100%);
+  mask-image:
+    linear-gradient(90deg,transparent 4%,rgba(0,0,0,.20) 18%,rgba(0,0,0,.55) 32%,#000 46%,#000 86%,rgba(0,0,0,.5) 95%,transparent 100%),
+    linear-gradient(180deg,transparent 0%,#000 9%,#000 91%,transparent 100%);
+  -webkit-mask-composite:source-in;mask-composite:intersect
+}
+#wall.on{opacity:1;pointer-events:auto}
+/* [v2.16] 桌面与手机横屏的字都是一封 11~13 行的信，字带比两行短字宽得多：整面墙右移到
+   字带右边、横向遮罩整体右移——信压到的那一段只剩两三成不透明度，还读得清。
+   [v2.19] 墙的 4 列改成按横向带 31.5%→99.5% 精确等分（中心 65.5%）；右缘遮罩不再从 88%
+   起渐隐（那会把最右一列整列吃没），只在最后 1% 溶边。手机竖屏没有第三页，用不上这套。 */
+#wall.band .stage{perspective-origin:65.5% 50%}
+#wall.band .plane{left:65.5%}
+#wall.band{
+  -webkit-mask-image:
+    linear-gradient(90deg,transparent 14%,rgba(0,0,0,.20) 30%,rgba(0,0,0,.55) 43%,#000 56%),
+    linear-gradient(180deg,transparent 0%,#000 9%,#000 91%,transparent 100%);
+  mask-image:
+    linear-gradient(90deg,transparent 14%,rgba(0,0,0,.20) 30%,rgba(0,0,0,.55) 43%,#000 56%),
+    linear-gradient(180deg,transparent 0%,#000 9%,#000 91%,transparent 100%)
+}
+#wall.on.dim{opacity:.2}
+/* 透视必须关在 .stage 里：把 perspective 直接挂在 #wall 上会让 preserve-3d 的子层
+   逃出 overflow/mask 的裁剪（Chromium 实测平板从 512px 一直画到 300px，压住左边的字）。
+   [v2.11] perspective-origin 跟着平面中心走（62%），不然整屏容器会把灭点拽回屏幕正中，
+   平面被扭成"从左边斜着看过去"。 */
+#wall .stage{position:absolute;inset:0;perspective:1200px;perspective-origin:62% 50%}
+#wall .plane{
+  position:absolute;left:62%;top:50%;display:flex;flex-direction:row;
+  transform-style:preserve-3d;transform-origin:50% 50%;will-change:transform;cursor:default
+}
+#wall .col{position:relative;transform-style:preserve-3d}
+#wall .track{display:flex;flex-direction:column;will-change:transform;transform-style:preserve-3d}
+#wall .tile{position:relative;flex:0 0 auto;transform-style:preserve-3d}
+#wall .tile .in{
+  position:absolute;inset:calc(var(--wg,16px) / 2);display:block;border-radius:12px;
+  overflow:hidden;background:#0b0b12;opacity:1;transform:translateZ(0);pointer-events:none;
+  transition:transform .42s cubic-bezier(.22,1,.36,1),opacity .42s cubic-bezier(.22,1,.36,1),
+             box-shadow .42s cubic-bezier(.22,1,.36,1)
+}
+#wall .tile img{
+  width:100%;height:100%;object-fit:cover;display:block;filter:saturate(1);
+  transition:filter .42s cubic-bezier(.22,1,.36,1);user-select:none;-webkit-user-drag:none
+}
+/* [v2.17] 默认全部高亮：以前 .in 常驻 55% + 40% 黑罩，鼠标悬浮才亮，触屏上等于永远灰着。
+   现在常亮；悬浮只保留浮起/投影。 */
+#wall .tile .sh{position:absolute;inset:0;background:#060010;opacity:0;pointer-events:none;transition:opacity .42s}
+#wall .tile.on .in{opacity:1;transform:translateZ(64px);box-shadow:0 24px 60px -18px rgba(0,0,0,.7)}
+#wall .tile.on img{filter:saturate(1.08)}
+#wall .tile.on .sh{opacity:0}
+@media (prefers-reduced-motion:reduce){#wall .plane,#wall .track{will-change:auto}}
+/* [v2.11] 最后一页点照片：放大在右边展示（左边文本不动）。pointer-events:none——
+   点击照样落到下面的 #wall 上，由 wallTap 统一判"点的是放大图 / 文字 / 瓦片"。 */
+#wfocus{position:fixed;z-index:6;left:38%;right:0;top:0;bottom:0;display:grid;place-items:center;
+  pointer-events:none;opacity:0;transition:opacity .38s ease}
+#wfocus.on{opacity:1}
+#wfocus .pic{margin:0;display:flex;flex-direction:column;align-items:center;gap:10px;
+  transform:scale(.88);transition:transform .5s cubic-bezier(.22,1,.36,1)}
+#wfocus.on .pic{transform:none}
+#wfocus img{display:block;max-width:min(88%,46vw);max-height:74vh;border-radius:14px;
+  box-shadow:0 34px 90px -26px rgba(0,0,0,.9),0 0 0 1px rgba(255,222,164,.30)}
+/* [v2.17] 手机横屏：字带只占左边三成多，右边整幅可以让给照片。以前 46vw 封顶，
+   2.2:1 的图在 852 屏上只有 392×178，等于没放大；放宽到 62vw / 84vh（≈528×240）。
+   [v2.31] 上限别再走 vw/vh——CSS 旋转兜底（html.rotl）时 vw/vh 量的还是物理竖屏视口，
+   62vw 只剩 273px；改由 resize() 按逻辑 W/H 写 --wf-maxw/--wf-maxh 像素值。
+   [v2.32] 用户：大图只占右侧墙区、左边字带要露着，别全屏——容器回到 left:34%，
+   照片在剩余 66% 里按 94% 撑满（≈0.62W 宽），高度上限 H−56 给日期字幕留位。 */
+html.touch.landsc #wfocus{left:34%}
+html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-maxh,84vh)}
+#wfocus .cap{font:600 14px/1.2 "XMasFlower",-apple-system,"PingFang SC",sans-serif;letter-spacing:.08em;
+  color:rgba(255,243,230,.74);text-shadow:0 1px 8px rgba(0,0,0,.6)}
+/* ================== [v2.86] 墙上的文字卡（拍立得框） ==================
+   样式口径是用户逐轮定下的（2026-12-12）：白卡、**不要内框**、正文黑 #111318、
+   日期中灰且比正文小、贴纸**每张都要有**，而贴纸的角度/颜色/贴哪个角由 hash 定死
+   → 所有人看到同一面墙，刷新不会换姿势（和云海轮播同一个道理）。
+   几何来自他给的参考图实测：卡 aspect 1.31（532×405）、带 = 上 18% / 文 62% / 下 20%、
+   卡片只占瓦片 0.9（留一圈缝）。字号用卡宽的百分比，所以屏幕越大字越大，不用另写媒体查询。 */
+#wall .tile.txt .in{background:none;overflow:visible}
+.pola{position:absolute;left:50%;top:50%;width:var(--pw);height:var(--ph);
+  transform:translate(-50%,-50%) rotate(var(--rot,0deg));
+  background:#fdfdff;border-radius:6px;
+  box-shadow:0 12px 26px -10px rgba(0,0,0,.72),0 1px 0 rgba(255,255,255,.08)}
+.pola .dt{position:absolute;left:8%;top:9%;transform:translateY(-50%);white-space:nowrap;
+  font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  font-size:var(--pfs);letter-spacing:.02em;color:#969aa4}
+.pola .bd{position:absolute;left:8%;right:8%;top:21%;bottom:19%;overflow:hidden;
+  display:flex;flex-direction:column;justify-content:center;text-align:center;
+  font-family:"XMasKai",-apple-system,"PingFang SC",serif;font-size:var(--tfs);
+  line-height:1.62;letter-spacing:.02em;color:#111318}
+/* 胶带 = **一条长方形带子，两头的短边是小锯齿**（撕开的口），上下两条长边是直的，整体比较透明。
+   每头 3 个齿、向内咬 12% 宽 = 14 个顶点。clip-path 会把投影一起裁掉，所以不写 box-shadow。
+   **不写 opacity**：透过多浓全部由下面六色的 alpha 决定。他说的是**透明度百分比**（"40" = 40% 透
+   = alpha 0.60），别把那个数直接当 alpha 写进来。 */
+.pola .tp{position:absolute;
+  clip-path:polygon(0% 0%, 100% 0%,
+                    88% 16.7%, 100% 33.3%, 88% 50%, 100% 66.7%, 88% 83.3%, 100% 100%,
+                    0% 100%, 12% 83.3%, 0% 66.7%, 12% 50%, 0% 33.3%, 12% 16.7%)}
+/* 点开之后的信纸：和瓦片上那张是同一张纸（同 hash → 同倾斜同贴纸），只是拉长到能读完整段。
+   外层 pointer-events:none、纸身 auto —— 点在纸上不关窗（要能滚），点在纸外落回 #wall 走原来的关闭。
+   body 是 touch-action:none（:78），滚动区必须自己写回 auto，否则手指划不动。 */
+#wfocus .pap{position:absolute;inset:0;display:none;place-items:center;pointer-events:none}
+#wfocus.tx .pap{display:grid}
+#wfocus.tx .pic{display:none}
+#wfocus .pap .pola{position:relative;left:auto;top:auto;transform:rotate(var(--rot,0deg));
+  width:min(84%,430px);aspect-ratio:1/.82;height:auto;pointer-events:auto;
+  box-shadow:0 34px 90px -26px rgba(0,0,0,.9),0 0 0 1px rgba(255,222,164,.30)}
+#wfocus .pap .dt{top:8%;font-size:clamp(11px,1vw,14px)}
+#wfocus .pap .bd{top:26%;bottom:7%;overflow:auto;overscroll-behavior:contain;touch-action:auto;
+  justify-content:flex-start;   /* 展开全文从顶上读起（瓦片态是"居中预览"，这里居中会把开头推上去） */
+  -webkit-overflow-scrolling:touch;scrollbar-width:none;line-height:1.95;
+  font-size:clamp(14px,1.35vw,17px)}
+#wfocus .pap .bd::-webkit-scrollbar{display:none}
+html.touch #wfocus .pap .pola{width:min(90%,360px)}
+@media (prefers-reduced-motion:reduce){.pola,#wfocus .pap .pola{transition:none}}
