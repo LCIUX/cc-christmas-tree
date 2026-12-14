@@ -2,8 +2,8 @@
 
 三条路由，可见性规则各不相同——这是整个后端最容易写错的地方：
 
-    /api/media/{sha1}-thumb.webp   公开，仅 approved，immutable 缓存
-    /api/media/{sha1}.webp         公开，仅 approved，immutable 缓存
+    /api/media/{sha1}-thumb.webp   公开，仅 approved，每次复验
+    /api/media/{sha1}.webp         公开，仅 approved，每次复验
     /api/preview/{sha1}.webp       带签名令牌，任何状态，no-store
 
 两个坑：
@@ -21,7 +21,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 
 from backend.api import deps
 from backend.core import errors
@@ -33,17 +33,17 @@ from backend.utils import storage
 
 router = APIRouter(tags=["图片"])
 
-IMMUTABLE = "public, max-age=31536000, immutable"
+REVALIDATE = "private, no-cache, must-revalidate"
 NO_STORE = "no-store"
 
 
 @router.get("/media/{name}-thumb.webp", summary="缩略图（公开中的才给）")
-async def get_thumb(name: str, request: Request) -> FileResponse:
+async def get_thumb(name: str, request: Request) -> Response:
     return await _serve_public(request, name, storage.KIND_THUMB)
 
 
 @router.get("/media/{name}.webp", summary="主图（公开中的才给）")
-async def get_main(name: str, request: Request) -> FileResponse:
+async def get_main(name: str, request: Request) -> Response:
     return await _serve_public(request, name, storage.KIND_MAIN)
 
 
@@ -64,12 +64,17 @@ async def get_preview(request: Request, name: str,
     return _respond(_locate(s, sha1, storage.KIND_MAIN), NO_STORE)
 
 
-async def _serve_public(request: Request, name: str, kind: str) -> FileResponse:
+async def _serve_public(request: Request, name: str, kind: str) -> Response:
     s = deps.get_settings(request)
     sha1 = _require_sha1(name)
     if await media_crud.status_of_sha1(deps.get_db(request), sha1) != "approved":
         raise errors.NotFound("图片不存在")
-    return _respond(_locate(s, sha1, kind), IMMUTABLE)
+    # 即使浏览器已经有缓存，也先检查公开状态和文件，再决定能否复用。
+    response = _respond(_locate(s, sha1, kind), REVALIDATE)
+    etag = response.headers["etag"]
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": REVALIDATE})
+    return response
 
 
 def _require_sha1(name: str) -> str:
@@ -91,7 +96,7 @@ def _locate(s, sha1: str, kind: str) -> Path:
 def _respond(path: Path, cache_control: str) -> FileResponse:
     return FileResponse(
         path,
-        media_type="image/webp",
+        stat_result=path.stat(), media_type="image/webp",
         headers={
             "Cache-Control": cache_control,
             "X-Content-Type-Options": "nosniff",

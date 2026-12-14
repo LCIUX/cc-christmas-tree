@@ -67,7 +67,7 @@ def test_alembic_ini_只准写_ascii():
         UnicodeDecodeError: 'gbk' codec can't decode byte 0xaf in position 24
 
     发生在**解析 ini 这一步**，跟数据库、跟迁移内容都没关系，但它把 AUTO_MIGRATE 整个打死在启动里，
-    看起来像"数据库连不上"。所以 ini（和 mako 模板）只准 ASCII，中文说明放 README。
+    看起来像"数据库连不上"。所以 ini（和 mako 模板）只准 ASCII，以免 Windows 上的配置解析失败。
     """
     from pathlib import Path
     backend_dir = Path(__file__).resolve().parents[1]
@@ -86,7 +86,7 @@ def test_alembic_ini_只准写_ascii():
 
 
 def test_命令行敲的_alembic_也能跑(tmp_path, pg_dsn):
-    """dev/README 让人直接敲 `python -m alembic -c backend\\alembic.ini …`，
+    """直接运行 `python -m alembic -c backend\\alembic.ini …`，
     那就要 alembic.ini 的 `script_location = %(here)s/alembic`、env.py 自己补 sys.path
     这两件事都成立。用真 DSN 跑 `current`，顺带验异步 env 能连上库、能报出版本号。
     """

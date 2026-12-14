@@ -1484,8 +1484,9 @@ void main(){
       /* [v2.43] 预算 24 → 60：实测星云里同时有 **54 张**在屏上（自转时最多 57），
          预算 24 时永远有 30 张拿不到纹理，随自转在"最近 24 张"里进进出出，
          每秒约 1.4 次驱逐+重传，每次重传那张卡片就凭空闪一下——这就是"图片老是一闪一闪"的根因。
-         配合下面 700px 的纹理上限：60 × 0.89MB × 1.33(mips) ≈ 71MB，
-         仍低于原来 24 张全尺寸的 82MB，等于**内存更省、还不再闪**。 */
+         通过缩小纹理的长边控制显存，保留足够的槽位，避免自转时反复驱逐。 */
+      this.photoEdge = this.mobile ? 384 : 480;
+      this.focusReady = false;
       this.photoBudget = opts.photoBudget || 60;
       this.photoUp = 3; this.photoDown = 4;
       this.photoResident = 0; this.photoPending = 0;
@@ -2059,7 +2060,7 @@ void main(){
           center: [Math.cos(a) * rr, yy, Math.sin(a) * rr],
           size: [this.photoW * sc, this.photoW * sc / this.photoAspect],
           aspect: 0, uv: [1, 1, 0, 0], tex: null, alpha: 0, fade: 0, shade: 1,
-          loading: false, bad: 0, onScreen: false, depth: 1e9, offFrames: 0, i
+          loading: false, next: null, bad: 0, onScreen: false, depth: 1e9, offFrames: 0, i
         };
         this.photos.push(rec);                      // 注意：**这里不 new Image()**，交给 streamPhotos
       });
@@ -2069,28 +2070,51 @@ void main(){
     /* 只在"这一张要用"时才下载 + 解码 + 上传；上传完就把 Image 扔掉，
        否则浏览器那份解码位图和 GPU 纹理会各存一份（同样的 2.6MB 翻两倍）。 */
     _photoLoad(rec) {
-      if (rec.tex || rec.loading || rec.bad) return;
-      if (rec.retryAt && performance.now() < rec.retryAt) return;   // [v2.70] 退避等待中，先跳过
-      /* [轮播] 排队换内容期间不要并发加载：_pendingLoad 正拿着同一张 rec 在取新图，
-         这里再按**旧 src** 起一次的话，两边谁先回来不定，会出现"换回去了"的鬼影。 */
-      if (rec.pendingSrc) return;
-      rec.loading = true;
+      if (rec.loading || rec.bad || (rec.retryAt && performance.now() < rec.retryAt)) return false;
+      const next = rec.next;
+      if (next && this.focus === rec.i) return false;
+      // 第一次轮播可能早于本地图加载。访客图失败时先补本地图，再重试换图。
+      const fallback = next && !rec.tex && rec.tries > 0 && !rec.fallbackFailed;
+      const src = next && !fallback ? next.src : rec.src;
       const im = new Image();
-      im.onload = () => { rec.loading = false; rec.retryAt = 0; rec.tries = 0; this._photoTex(rec, im); };
-      /* [v2.70] 以前一次失败就 rec.bad = 1，永久放弃——github.io 在国内经常"某一张连不上"，
-         表现就是"有时候照片缺几张，刷新才好"。改成退避重试 5 次（0.4s/0.8s/1.2s/1.6s），
-         仍然失败才真正放弃。 */
-      im.onerror = () => {
+      rec.loading = true;
+      const current = () => this.gl && this.photos[rec.i] === rec && rec.next === next;
+      const failed = () => {
         rec.loading = false;
+        if (!current()) return;
+        if (fallback) { rec.fallbackFailed = true; return; }
         rec.tries = (rec.tries || 0) + 1;
         if (rec.tries >= 5) {
           rec.bad = 1;
-          if (console.warn) console.warn('[photo] 连续 ' + rec.tries + ' 次打不开，放弃：', rec.src);
           return;
         }
         rec.retryAt = performance.now() + 400 * rec.tries;
       };
-      im.src = rec.src;
+      im.onload = () => {
+        rec.loading = false;
+        if (!current() || (next && this.focus === rec.i)) return;
+        let made;
+        try { made = this._texOf(im); } catch (_) { failed(); return; }
+        if (!made) { failed(); return; }
+        if (rec.tex) this.gl.deleteTexture(rec.tex);
+        rec.tex = made.tex;
+        rec.aspect = made.aspect;
+        rec.size[1] = 0;
+        rec.uv = [1, 1, 0, 0];
+        if (fallback) return;
+        rec.retryAt = rec.tries = 0;
+        if (next) {
+          rec.next = null;
+          rec.src = src;
+          rec.date = next.date;
+          rec.caption = next.caption;
+          next.commit?.();
+        }
+      };
+      im.onerror = failed;
+      if (/^https?:/i.test(src)) im.crossOrigin = 'anonymous';
+      im.src = src;
+      return true;
     }
     /* billboard 在屏幕上的框：photoRects / pickPhoto / streamPhotos **共用这一份数学**，
        三处各写一遍迟早会对不上（2D 那边已经为此穿帮过一次）。 */
@@ -2119,8 +2143,16 @@ void main(){
       const want = cand.slice(0, this.photoBudget);
       if (this.focus >= 0 && this.photos[this.focus]) want.unshift(this.photos[this.focus]);  // 放大那张永远要在
       const need = new Set(want);
-      let up = 0;
-      for (const p of need) if (!p.tex && !p.loading && up < this.photoUp) { this._photoLoad(p); up++; }
+      // 已显示过的图以及刚上传的固定槽位，离屏时也及时完成替换。
+      if (this.photos.length <= this.photoBudget) {
+        for (const p of this.photos) if (p.next) need.add(p);
+      }
+      // 同时在途的请求也有上限；失败退避中的格子不占用本帧预算。
+      let room = Math.min(this.photoUp, 6 - this.photos.filter(p => p.loading).length);
+      for (const p of need) {
+        if (room <= 0) break;
+        if ((!p.tex || p.next) && this._photoLoad(p)) room--;
+      }
       /* 释放要有硬顶：只靠"离开屏幕 75 帧"这种软条件，快速转一圈就能把 74 张全留在显存里
          （实测峰值 73 ≈ 190MB，等于没做流送）。所以这里每帧先按"不在需要列表里、且离得最远"的顺序
          清，清到不超过预算为止，另外再留一点宽限（20 帧）免得卡片边缘来回抖动。 */
@@ -2132,13 +2164,13 @@ void main(){
         for (const p of held) {
           if (held.length - dn <= this.photoBudget) break;
           if (need.has(p)) continue;
-          if (p.offFrames < 20 && held.length - dn > this.photoBudget + 6) continue;   // 除非超预算太多，否则不硬抢刚出屏的
+          if (p.offFrames < 20 && held.length - dn <= this.photoBudget + 6) continue;   // 除非超预算太多，否则不硬抢刚出屏的
           gl.deleteTexture(p.tex); p.tex = null; p.offFrames = 0; dn++;
           if (dn >= this.photoDown) break;
         }
       }
       let res = 0, pen = 0;
-      for (const p of this.photos) { if (p.tex) res++; else if (p.loading) pen++; }
+      for (const p of this.photos) { if (p.tex) res++; if (p.loading) pen++; }
       this.photoResident = res; this.photoPending = pen;
     }
     setPhotoBudget(n) { this.photoBudget = Math.max(4, Math.min(64, n | 0)); }
@@ -2150,44 +2182,20 @@ void main(){
        在缓慢的手机上就是一块突然消失的照片。 */
     swapPhoto(i, item) {
       const rec = this.photos[i];
-      const src = item && String(item.src || '');
-      if (!rec || !src || this.errors.length) return false;
-      if (rec.src === src) {                       // 内容没变（周期滚动后仍然选中它）：只补元数据
-        if (item.date != null) rec.date = item.date;
-        if (item.caption != null) rec.caption = item.caption;
-        rec.pendingSrc = '';
+      if (!rec || !item?.src || this.errors.length) return false;
+      if (rec.next?.src === item.src && !rec.bad) return true;
+      rec.bad = rec.tries = rec.retryAt = 0;
+      rec.fallbackFailed = false;
+      if (rec.src === item.src) {
+        rec.next = null;
+        rec.date = item.date || '';
+        rec.caption = item.caption || '';
+        item.commit?.();
         return false;
       }
-      rec.pendingSrc = src;
-      rec.pendingDate = item.date || '';
-      rec.pendingCaption = item.caption || '';
-      /* 这张之前若是 404 到底（bad=1）或被退避中，换内容等于重新开始计数；
-         否则新 src 永远不会被尝试第二次。 */
-      rec.bad = 0; rec.tries = 0; rec.retryAt = 0;
-      this._pendingLoad(rec);
+      // streamPhotos 按可见度调度。旧请求的回调通过对象身份检查自动失效。
+      rec.next = item;
       return true;
-    }
-    _pendingLoad(rec) {
-      const gl = this.gl;
-      if (!gl || !rec.pendingSrc || rec.pendingBusy) return;
-      rec.pendingBusy = true;
-      const im = new Image();
-      const mine = rec.pendingSrc;                 // 期间可能又换过一次，只认最后一次
-      im.onload = () => {
-        rec.pendingBusy = false;
-        const made = this._texOf(im);
-        if (!made) { rec.pendingSrc = ''; return; }
-        if (rec.pendingSrc !== mine) return;       // 已经换了更新的：这张直接丢
-        if (rec.tex) gl.deleteTexture(rec.tex);    // 旧的到此为止，新的已经就绪
-        rec.tex = made.tex;
-        rec.src = mine;
-        rec.aspect = made.aspect;
-        rec.date = rec.pendingDate; rec.caption = rec.pendingCaption;
-        rec.pendingSrc = ''; rec.pendingDate = ''; rec.pendingCaption = '';
-        rec.size[1] = 0; rec.uv = [1, 1, 0, 0];    // 高度交给 updatePhotos 按新宽高比重算
-      };
-      im.onerror = () => { rec.pendingBusy = false; };   // 换图失败就保留原来那张，别把格子清空
-      im.src = rec.pendingSrc;
     }
     /* 把一张解码好的位图做成带 mipmaps 的纹理；尺寸裁到"够用就好"（原注释见下）。 */
     _texOf(im) {
@@ -2196,21 +2204,20 @@ void main(){
       const iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height;
       if (!iw || !ih) return null;
       const aspect = iw / ih;
-      const t = this._texFrom(iw, ih, im, aspect);
+      const t = this._texFrom(iw, ih, im);
       return t ? { tex: t, aspect } : null;
     }
-    _texFrom(iw, ih, im, aspect) {
+    _texFrom(iw, ih, im) {
       const gl = this.gl;
       if (!gl || this.errors.length) return null;
-      /* [v2.43] 纹理按"够用就好"的尺寸上传：星河里一张卡片在屏上只有几十 px，
-         原图 1188×540 是十几倍超采样，白占显存——也就没法把 54 张全留在显存里，
-         于是不停驱逐/重传 = 用户看到的"一闪一闪"。放大态另有 #sky 高清层负责清晰度。 */
-      const MAXW = 700;
+      // 星云只用小纹理，横竖图统一按长边缩放，高清层单独加载原图。
       let src = im, sw = iw, sh = ih;
-      if (iw > MAXW) {
+      const scale = this.photoEdge / Math.max(iw, ih);
+      if (scale < 1) {
         try {
           const cv = document.createElement('canvas');
-          sw = MAXW; sh = Math.max(2, Math.round(ih * MAXW / iw));
+          sw = Math.max(1, Math.round(iw * scale));
+          sh = Math.max(1, Math.round(ih * scale));
           cv.width = sw; cv.height = sh;
           const g2 = cv.getContext('2d');
           if (g2) { g2.drawImage(im, 0, 0, sw, sh); src = cv; }
@@ -2219,8 +2226,14 @@ void main(){
       const t = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, t);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);        // 不翻转会上下颠倒（踩过）
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      try {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+      } catch (error) {
+        gl.deleteTexture(t);
+        throw error;
+      } finally {
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      }
       if (src !== im && src.width) { src.width = 0; src.height = 0; }   // 上传完就把画布放掉
       gl.generateMipmap(gl.TEXTURE_2D);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
@@ -2228,16 +2241,6 @@ void main(){
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       return t;
-    }
-    _photoTex(rec, im) {
-      const made = this._texOf(im);
-      if (!made) return;
-      rec.aspect = made.aspect;                                  // 照片按自己的方向显示
-      /* [v2.40] 撤掉 v2.39 的拍立得相框（用户："还是不要相框了吧"）。
-         回到裸图直接上纹理：卡片形状 = 照片形状，uv 不用裁。 */
-      rec.size[1] = 0;                                       // 交给 updatePhotos 按"固定高度"重算
-      rec.uv = [1, 1, 0, 0];
-      rec.tex = made.tex;
     }
     /* 放大的目标尺寸：落在相机正前方 dd 处，按"水平 84% 屏宽 / 垂直 60% 屏高"的盒子收，
        于是横图吃满宽、竖图吃满高，跟张数与 sizeK 完全无关。 */
@@ -2260,7 +2263,7 @@ void main(){
                  tex: p.tex ? 1 : (p.loading ? 0.5 : 0) };
       });
     }
-    focusPhoto(i) { this.focus = (i >= 0 && i < this.photos.length) ? i : -1; }
+    focusPhoto(i) { this.focusReady = false; this.focus = (i >= 0 && i < this.photos.length) ? i : -1; }
     setViewport(w, h) { this.cssW = w; this.cssH = h; }
 
     updatePhotos(dt) {
@@ -2302,7 +2305,7 @@ void main(){
           /* [v2.53] 1.5 → 1.9：收尾阶段 GL 那张还剩 1–2% 不透明度，它会跟着相机自转
              继续缓慢漂移，压在高清层下面就是一层"会动的残影"（看着像轻微抖）。指数加大后
              它在 m≈0.9 就掉到 0.1% 以下，落定时画面是真正干净的。 */
-          p.alpha *= Math.pow(1 - this.focusMix, 1.9);
+          if (this.focusReady) p.alpha *= Math.pow(1 - this.focusMix, 1.9);
         } else p.alpha *= dim;
         p.size[0] = cw; p.size[1] = ch;
       }
@@ -2820,7 +2823,7 @@ this._tick('blurV');
       photoAt: (i) => {
         const p = t.photos[i];
         return p ? { src: p.src, date: p.date, caption: p.caption, onScreen: !!p.onScreen,
-                     aspect: p.aspect || 0, hasTex: !!p.tex, pending: p.pendingSrc || '' } : null;
+                     aspect: p.aspect || 0, hasTex: !!p.tex, pending: p.next?.src || '' } : null;
       },
       photoCount: () => t.photos.length,
       photoOnScreen: (i) => !!(t.photos[i] && t.photos[i].onScreen),
@@ -2838,6 +2841,7 @@ this._tick('blurV');
       setPhotoBudget: (n) => t.setPhotoBudget(n),
       pickPhoto: (nx, ny) => t.pickPhoto(nx, ny),
       focusPhoto: (i) => t.focusPhoto(i),
+      setFocusReady: (ready) => { t.focusReady = ready; },
       setViewport: (w, h) => t.setViewport(w, h),
       get focus() { return t.focus; },
       get focusMix() { return t.focusMix; },

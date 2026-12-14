@@ -7,7 +7,7 @@
 """
 from __future__ import annotations
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,27 +24,35 @@ async def touch(session: AsyncSession, sha1: str, total_bytes: int) -> None:
               "bytes": stmt.excluded.bytes}))
 
 
-async def release(session: AsyncSession, sha1: str) -> bool:
-    """少一条记录引用它。返回 True = 真的没人用了，可以删磁盘文件。
+async def lock_hash(session: AsyncSession, sha1: str) -> None:
+    """同图的落盘、提交和清理共用事务锁。跨进程有效，提交或回滚自动释放。"""
+    key = int.from_bytes(bytes.fromhex(sha1[:16]), "big", signed=True)
+    await session.execute(select(func.pg_advisory_xact_lock(key)))
 
-    除了看 refcount，还要再确认 submissions 里确实没有行还指着它——
-    引用计数会因为历史脏数据对不上，宁可多查一次也别把还有人在用的图删掉。
-    """
+
+async def release(session: AsyncSession, sha1: str) -> None:
+    # 留下零引用行直到文件清理成功。删除中断时，gc 仍能发现它。
     await session.execute(
         update(MediaObjectRow)
         .where(MediaObjectRow.sha1 == sha1)
         .values(refcount=func.greatest(0, MediaObjectRow.refcount - 1)))
-    still_referenced = (select(SubmissionRow.id)
-                        .where(SubmissionRow.image_sha1 == sha1)
-                        .correlate(MediaObjectRow)
-                        .exists())
-    gone = await session.execute(
+
+
+def _has_references():
+    return (select(SubmissionRow.id)
+            .where(SubmissionRow.image_sha1 == MediaObjectRow.sha1)
+            .correlate(MediaObjectRow)
+            .exists())
+
+
+async def claim_orphan(session: AsyncSession, sha1: str) -> bool:
+    """取得锁后重查所有状态的提交，包括已下架但可恢复的图片。"""
+    await lock_hash(session, sha1)
+    result = await session.execute(
         delete(MediaObjectRow)
-        .where(MediaObjectRow.sha1 == sha1,
-               MediaObjectRow.refcount <= 0,
-               ~still_referenced)
+        .where(MediaObjectRow.sha1 == sha1, ~_has_references())
         .returning(MediaObjectRow.sha1))
-    return gone.first() is not None
+    return result.first() is not None
 
 
 async def status_of_sha1(database, sha1: str) -> str | None:
@@ -70,17 +78,12 @@ def desc_approved():
 async def orphan_hashes(database, limit: int = 500) -> list[str]:
     """media_objects 里挂着、但已经没有任何提交在用的哈希。
 
-    v1 只查询，不自动删磁盘——"删别人上传过的东西"这种事要有一个能先看清单
-    再决定下一步的入口（backend.cli gc），不该藏在请求路径里。
+    引用计数只用于统计，是否能清理由真实引用决定。
     """
-    unreferenced = (select(SubmissionRow.id)
-                    .where(SubmissionRow.image_sha1 == MediaObjectRow.sha1)
-                    .correlate(MediaObjectRow)
-                    .exists())
     async with database.read() as session:
         rows = (await session.execute(
             select(MediaObjectRow.sha1)
-            .where(or_(MediaObjectRow.refcount <= 0, ~unreferenced))
+            .where(~_has_references())
             .order_by(MediaObjectRow.created_at)
             .limit(limit)
         )).all()

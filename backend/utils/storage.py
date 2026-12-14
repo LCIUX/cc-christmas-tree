@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
 
 import aiofiles
@@ -40,12 +41,16 @@ def exists(media_dir: str | os.PathLike, sha1: str, kind: str = KIND_MAIN) -> bo
 
 def _write_one(path: Path, payload: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "wb") as fh:
-        fh.write(payload)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, path)
+    fd, name = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    tmp = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _store(media_dir: str, sha1: str, main_bytes: bytes, thumb_bytes: bytes) -> dict:
@@ -90,9 +95,8 @@ async def remove(media_dir: str, sha1: str) -> int:
 def _ensure(media_dir: str) -> None:
     root = Path(media_dir)
     root.mkdir(parents=True, exist_ok=True)
-    probe = root / ".write-probe"
-    probe.write_bytes(b"ok")
-    probe.unlink()
+    with tempfile.NamedTemporaryFile(dir=root, prefix=".write-probe-") as probe:
+        probe.write(b"ok")
 
 
 async def ensure(media_dir: str) -> None:

@@ -47,7 +47,7 @@ DESCRIPTION = (
     "（`reject`），不是放行。把 `REQUIRE_APPROVAL=1` 就翻回「先审后发」："
     "上传先进 `pending`，对外一律不可见，`approve` 才上墙。\n\n"
     "**图片**：服务端重编码成 WebP，不保留原图、不写任何元数据（机型、时间、GPS 都会被剥掉），"
-    "文件名是内容的 sha1，所以 URL 不可变、可以放心缓存一年。\n\n"
+    "文件名是内容的 sha1，公开图片每次使用前复验状态。\n\n"
     "**配额**：单 IP 每天 RATE_IP_DAY 条、全站每天 RATE_GLOBAL_DAY 条，滚动 24 小时窗口。"
 )
 

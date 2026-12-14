@@ -97,7 +97,8 @@ def test_图片重编码后当场给出可用的_url(client, unique_ip):
     assert SHA1.match(img["url"].rsplit("/", 1)[1].split(".")[0])
     assert client.get(img["url"]).status_code == 200
     assert client.get(img["thumb_url"]).status_code == 200
-    assert "immutable" in client.get(img["url"]).headers["cache-control"]
+    for url in (img["url"], img["thumb_url"]):
+        assert "no-cache" in client.get(url).headers["cache-control"]
 
 
 # ---------------------------------------------------------------- 文字口
@@ -162,10 +163,14 @@ def test_下架之后对外立刻消失_重新上架能原样回来(client, admi
     item_id = helpers.upload_image(client, image=img, headers=unique_ip()).json()["data"]["id"]
     detail = client.get(f"/api/submissions/{item_id}").json()["data"]
     media_url = detail["image"]["url"]
-    assert client.get(media_url).status_code == 200
+    response = client.get(media_url)
+    assert response.status_code == 200
+    conditional = {"If-None-Match": response.headers["etag"]}
+    assert client.get(media_url, headers=conditional).status_code == 304
 
     downed = helpers.reject(client, admin, item_id, reason="广告")
     assert downed["status"] == "rejected"
+    assert client.get(media_url, headers=conditional).status_code == 404
     assert client.get(f"/api/submissions/{item_id}").status_code == 404
     assert client.get(media_url).status_code == 404, "下架后图片必须立刻不可访问"
     assert item_id not in [x["id"] for x in client.get("/api/submissions").json()["data"]]
@@ -499,3 +504,66 @@ def test_探活与清单说真话(client):
     assert any("/api/texts" in e for e in data["endpoints"])
     assert not any("unpublish" in e for e in data["endpoints"])
     assert not any(e.endswith("POST   /api/submissions") for e in data["endpoints"])
+
+
+def test_concurrent_identical_upload_preserves_both_files(client, unique_ip):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    image = helpers.unique_image(461, 353)
+    start = Barrier(4, timeout=10)
+
+    def upload(header):
+        start.wait()
+        return helpers.upload_image(client, image=image, headers=header)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(upload, [unique_ip() for _ in range(4)]))
+    assert sorted(r.status_code for r in results) == [201, 409, 409, 409]
+    location = next(r.headers["location"] for r in results if r.status_code == 201)
+    img = client.get(location).json()["data"]["image"]
+    for key in ("url", "thumb_url"):
+        assert client.get(img[key]).status_code == 200
+
+
+def test_gc_rechecks_real_references_even_with_stale_count(client, unique_ip):
+    from sqlalchemy import text
+    from backend.crud import media
+    from backend.services.media import discard_orphan
+
+    r = helpers.upload_image(client, image=helpers.unique_image(451, 378), headers=unique_ip())
+    img = client.get(r.headers["location"]).json()["data"]["image"]
+    sha = helpers.sha1_from_url(img["url"])
+    db = client.app.state.db
+
+    async def check():
+        async with db.transaction() as session:
+            await session.execute(text("update media_objects set refcount=0 where sha1=:sha"), {"sha": sha})
+        assert sha not in await media.orphan_hashes(db)
+        assert await discard_orphan(db, client.app.state.settings, sha) == 0
+
+    client.portal.call(check)
+    assert client.get(img["url"]).status_code == 200
+    assert client.get(img["thumb_url"]).status_code == 200
+
+
+def test_delayed_cleanup_keeps_reuploaded_image(client, admin, unique_ip, monkeypatch):
+    from backend.services import media
+
+    raw = helpers.unique_image(428, 301)
+    r = helpers.upload_image(client, image=raw, headers=unique_ip())
+    img = client.get(r.headers["location"]).json()["data"]["image"]
+    sha = helpers.sha1_from_url(img["url"])
+    discard = media.discard_orphan
+
+    async def postpone(*args):
+        return 0
+
+    monkeypatch.setattr(media, "discard_orphan", postpone)
+    assert client.delete("/api/admin/submissions/" + str(r.json()["data"]["id"]),
+                         headers=admin).status_code == 204
+    assert helpers.upload_image(client, image=raw, headers=unique_ip()).status_code == 201
+    state = client.app.state
+    assert client.portal.call(discard, state.db, state.settings, sha) == 0
+    assert client.get(img["url"]).status_code == 200
+    assert client.get(img["thumb_url"]).status_code == 200
