@@ -23,7 +23,7 @@ from backend.core.config import Settings
 from backend.models.submission import Submission, SubmissionStatus
 from backend.schemas.common import PageMeta, QueueNotice
 from backend.schemas.submission import (PublicItem, PublicList, Receipt, ReceiptResponse,
-                                        TextIn, to_public)
+                                        TextIn, WallLikeIn, to_public)
 from backend.services import submissions
 
 router = APIRouter(tags=["公开"])
@@ -127,6 +127,14 @@ async def get_submission(request: Request, submission_id: int) -> PublicItem:
         deps.get_db(request), submission_id), s))
 
 
+@router.post("/submissions/{submission_id}/likes", summary="查询或设置本次访问对该条祝福的点赞")
+async def wall_likes(request: Request, submission_id: int, payload: WallLikeIn) -> dict:
+    from backend.crud import submissions as crud
+    if not 0 < submission_id < 2**63:
+        raise errors.NotFound("这条祝福不在墙上")
+    return {"data": await crud.wall_likes(deps.get_db(request), submission_id, payload.token, payload.liked)}
+
+
 @router.get("/stats", summary="数量统计（前端角标用）")
 async def stats(request: Request) -> dict:
     from backend.crud import counters
@@ -164,6 +172,7 @@ async def _receipt(submission: Submission, database, response: Response,
         location=location,
         message=submissions.receipt_message(visible, pending),
         queue=queue,
+        submission=to_public(submission, s) if visible and submission.has_image else None,
     ))
 
 

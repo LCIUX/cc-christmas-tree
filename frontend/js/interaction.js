@@ -89,6 +89,7 @@ function iDown(id, x, y, touch){
   if (GL && GL.setDragging) GL.setDragging(ptr.size);
   if (ptr.size === 2){                            // 第二指落下：记下捏合基准距离
     const [a,b2] = [...ptr.values()]; pinchBase = Math.hypot(a.x-b2.x, a.y-b2.y);
+    a.disp = b2.disp = Infinity;
   }
 }
 function iMove(id, x, y){
@@ -96,7 +97,8 @@ function iMove(id, x, y){
   const p = ptr.get(id); if (!p) return;
   const dx = x - p.x, dy = y - p.y;
   p.x = x; p.y = y;
-  p.disp = Math.hypot(x - p.x0, y - p.y0);
+  // 拖回起点时仍应视为拖动，避免松手误触进入照片海。
+  p.disp = Math.max(p.disp, Math.hypot(x - p.x0, y - p.y0));
   if (ptr.size >= 2){                             // 双指 = 缩放，这一帧不转树（源项目也分开）
     const [a,b2] = [...ptr.values()];
     const d = Math.hypot(a.x-b2.x, a.y-b2.y);
@@ -116,6 +118,18 @@ function iUp(id, x, y, isTap){
   if (isTap && p.disp < 7 && performance.now() - p.tm < 320) onTap(x, y);
 }
 
+
+// 切应用、锁屏或窗口失焦可能收不到抬手事件。清理时不能触发点树。
+function cancelGestures(){
+  ptr.clear();
+  pinchBase = 0;
+  GL?.setDragging(0);
+}
+addEventListener('blur', cancelGestures);
+addEventListener('pagehide', cancelGestures);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) cancelGestures();
+});
 
 if (window.PointerEvent && Q0('noptr') === null){   // ?noptr=1 模拟吞掉 pointer 事件的内核
   addEventListener('pointerdown', (e)=>{

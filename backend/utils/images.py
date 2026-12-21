@@ -14,13 +14,21 @@ from __future__ import annotations
 import hashlib
 import io
 
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError, features
 
 from backend.core import errors
 from backend.core.config import Settings
 from backend.models.media import EncodedImage
 
-# 输入侧接受的格式（HEIF/AVIF 只有装了 pillow-heif 才解得开）
+# HEIC/HEIF 通过可选插件注册一次，AVIF 使用 Pillow 独立的解码器。
+try:
+    from pillow_heif import register_heif_opener
+except (ImportError, OSError):
+    pass
+else:
+    register_heif_opener()
+
+_THUMB_WEBP_QUALITY = 72
 _ACCEPTED = {"JPEG", "PNG", "WEBP", "GIF", "BMP", "HEIF", "HEIC", "AVIF"}
 
 # 明确挡在门外：SVG 能内嵌脚本，TIFF/MPO/PDF 常被当载体
@@ -67,15 +75,6 @@ def sniff_format(raw: bytes) -> str | None:
     return None
 
 
-def heif_supported() -> bool:
-    """服务端有没有装 pillow-heif（决定能不能收 iPhone 直传的 HEIC）。"""
-    try:
-        import pillow_heif  # noqa: F401
-        return True
-    except Exception:
-        return False
-
-
 def configure_limits(max_pixels: int) -> None:
     """把解压炸弹上限设进 Pillow 的全局变量。进程级设一次，别每次请求都改。
 
@@ -107,33 +106,33 @@ def process(raw: bytes, s: Settings) -> EncodedImage:
     img = _decode(raw, s)
     source_format = sniff_format(raw) or (img.format or "").upper()
 
-    img = ImageOps.exif_transpose(img)              # 方向烘进像素
-    has_alpha = img.mode in ("RGBA", "LA", "PA") or (
-        img.mode == "P" and "transparency" in img.info)
-    img = img.convert("RGBA" if has_alpha else "RGB")
-
+    ImageOps.exif_transpose(img, in_place=True)
     if min(img.size) < s.image_min_side:
         raise errors.Unprocessable(
             f"图片太小了，最短边至少要 {s.image_min_side}px",
             detail={"size": list(img.size), "min_side": s.image_min_side},
         )
 
-    main = img.copy()
-    main.thumbnail((s.image_max_side, s.image_max_side), Image.LANCZOS)
-    main_bytes = _encode(main, s.webp_quality)
+    # 同模式 convert 仍会复制整幅图。主图编码完成后复用像素缓冲继续缩小。
+    has_alpha = "A" in img.getbands() or "transparency" in img.info
+    mode = "RGBA" if has_alpha else "RGB"
+    if img.mode != mode:
+        img = img.convert(mode)
+    img.thumbnail((s.image_max_side, s.image_max_side), Image.LANCZOS)
+    width, height = img.size
+    main_bytes = _encode(img, s.webp_quality)
 
-    thumb = main.copy()
-    thumb.thumbnail((s.thumb_max_side, s.thumb_max_side), Image.LANCZOS)
-    thumb_bytes = _encode(thumb, max(50, s.webp_quality - 6))
+    img.thumbnail((s.thumb_max_side, s.thumb_max_side), Image.LANCZOS)
+    thumb_bytes = _encode(img, _THUMB_WEBP_QUALITY)
 
     return EncodedImage(
         sha1=hashlib.sha1(main_bytes).hexdigest(),
         main_bytes=main_bytes,
         thumb_bytes=thumb_bytes,
-        width=main.width,
-        height=main.height,
-        thumb_width=thumb.width,
-        thumb_height=thumb.height,
+        width=width,
+        height=height,
+        thumb_width=img.width,
+        thumb_height=img.height,
         source_format=source_format,
         source_bytes=len(raw),
         had_alpha=has_alpha,
@@ -155,10 +154,9 @@ def _decode(raw: bytes, s: Settings) -> Image.Image:
         raise errors.UnsupportedMediaType(_REJECTED_HINT[fmt])
     if fmt not in _ACCEPTED:
         raise errors.UnsupportedMediaType(f"不支持的图片格式 {fmt}")
-    if fmt in ("HEIC", "HEIF", "AVIF") and not heif_supported():
+    if fmt == "AVIF" and not features.check("avif"):
         raise errors.UnsupportedMediaType(
-            "iPhone 的 HEIC 需要服务端安装 pillow-heif 后才支持；"
-            "先在手机里转成 JPG 再传也可以")
+            "当前服务暂不支持 AVIF，请转成 JPG 或 PNG 再上传")
 
     # Image.open() 自己就会做解压炸弹检查（读头部拿到尺寸以后立刻判），
     # 所以这两步都得接 DecompressionBombError——它不是 OSError 的子类，
@@ -166,6 +164,10 @@ def _decode(raw: bytes, s: Settings) -> Image.Image:
     try:
         img = Image.open(io.BytesIO(raw))
     except UnidentifiedImageError:
+        # 部分 AVIF 也使用 mif1 容器，先让 Pillow 尝试解码再判断插件缺失。
+        if fmt in ("HEIC", "HEIF") and "HEIF" not in Image.OPEN:
+            raise errors.UnsupportedMediaType(
+                "当前服务暂不支持 HEIC/HEIF，请转成 JPG 或 PNG 再上传")
         raise errors.UnsupportedMediaType("图片内容读不出格式，可能已损坏")
     except Image.DecompressionBombError as exc:
         raise errors.PayloadTooLarge(

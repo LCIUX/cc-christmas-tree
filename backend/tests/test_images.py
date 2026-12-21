@@ -9,7 +9,7 @@ from __future__ import annotations
 import io
 
 import pytest
-from PIL import Image
+from PIL import Image, features
 
 from backend.core import errors
 from backend.core.config import Settings
@@ -35,6 +35,23 @@ def test_重编码为_webp_且长边受限():
     assert out.source_format == "JPEG"
     img = Image.open(io.BytesIO(out.main_bytes))
     assert img.format == "WEBP"
+
+
+def test_默认大图与缩略图的尺寸和质量(monkeypatch):
+    from backend.core.config import load_settings
+
+    for key in ("IMAGE_MAX_SIDE", "WEBP_QUALITY", "THUMB_MAX_SIDE"):
+        monkeypatch.delenv(key, raising=False)
+    calls = []
+    encode = images._encode
+
+    def record(img, quality):
+        calls.append((img.size, quality))
+        return encode(img, quality)
+
+    monkeypatch.setattr(images, "_encode", record)
+    images.process(helpers.make_image(2400, 1800), load_settings())
+    assert calls == [((1920, 1440), 85), ((480, 360), 72)]
 
 
 def test_sha1_是内容哈希_同内容同哈希():
@@ -69,15 +86,50 @@ def test_重编码不留身份信息():
 def test_exif_方向被烘进像素():
     """竖着拍但 EXIF 标了 rotate 的图：输出尺寸必须已经转好，前端不用再猜。"""
     raw = helpers.make_rotated_jpeg(400, 200, orientation=6)
-    out = helpers.images_process(raw, Settings(image_min_side=64))
-    assert out.height > out.width, f"期望转成竖图，得到 {out.width}x{out.height}"
+    out = helpers.images_process(raw, Settings(image_min_side=64, thumb_max_side=160))
+    assert (out.width, out.height) == (200, 400)
+    assert (out.thumb_width, out.thumb_height) == (80, 160)
+    for encoded in (out.main_bytes, out.thumb_bytes):
+        img = Image.open(io.BytesIO(encoded))
+        assert 0x0112 not in img.getexif()
+        assert img.getpixel((10, 10))[0] > 200
+        assert img.getpixel((10, img.height - 10))[0] < 20
 
 
 def test_透明通道保留():
-    out = helpers.images_process(helpers.make_transparent_png(), Settings())
-    img = Image.open(io.BytesIO(out.main_bytes))
-    assert img.mode == "RGBA"
+    out = helpers.images_process(helpers.make_transparent_png(), Settings(thumb_max_side=160))
+    for encoded in (out.main_bytes, out.thumb_bytes):
+        assert Image.open(io.BytesIO(encoded)).mode == "RGBA"
     assert out.had_alpha is True
+
+
+def test_png_透明色键在缩放后仍透明():
+    img = Image.new("RGB", (500, 300), "white")
+    img.paste("blue", (250, 0, 500, 300))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG", transparency=(255, 255, 255))
+    out = images.process(buf.getvalue(), Settings(image_max_side=400, thumb_max_side=200))
+    assert out.had_alpha
+    for encoded in (out.main_bytes, out.thumb_bytes):
+        img = Image.open(io.BytesIO(encoded))
+        assert img.getpixel((10, 10))[3] == 0
+        assert img.getpixel((img.width - 10, 10))[3] == 255
+
+
+@pytest.mark.skipif(not features.check("avif"), reason="当前 Pillow 缺少 AVIF 编解码器")
+def test_avif_可由_pillow_直接转为_webp():
+    raw = helpers.make_image(320, 240, fmt="AVIF")
+    out = images.process(raw, Settings(thumb_max_side=160))
+    assert out.source_format == "AVIF"
+    assert Image.open(io.BytesIO(out.main_bytes)).size == (320, 240)
+    assert Image.open(io.BytesIO(out.thumb_bytes)).size == (160, 120)
+
+
+def test_avif_不可用时提示正确格式(monkeypatch):
+    monkeypatch.setattr(features, "check", lambda name: False)
+    with pytest.raises(errors.UnsupportedMediaType) as exc:
+        images.process(b"\x00\x00\x00\x18ftypavif\x00\x00\x00\x00", Settings())
+    assert "AVIF" in exc.value.message and "HEIC" not in exc.value.message
 
 
 def test_动图只取第一帧():
@@ -113,6 +165,11 @@ def test_svg_明确拒绝_并且说清为什么():
     with pytest.raises(errors.UnsupportedMediaType) as exc:
         helpers.images_process(svg, Settings())
     assert "SVG" in exc.value.message
+
+
+def test_small_image_keeps_original_size():
+    out = helpers.images_process(helpers.make_image(64, 40), Settings())
+    assert (out.width, out.height) == (64, 40)
 
 
 def test_太小的图拒收_并给人话提示():

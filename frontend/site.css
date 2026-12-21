@@ -65,33 +65,20 @@ body{
   -webkit-font-smoothing:antialiased;
 }
 /* 标题/拼字/信纸：手写体（§10，子集化） */
-@font-face{font-family:"XMasTitle";src:url("assets/fonts/xmas-title.woff2") format("woff2");font-weight:400;font-display:block}
+@font-face{font-family:"XMasTitle";src:url("assets/fonts/xmas-title.woff2?v=2.89") format("woff2");font-weight:400;font-display:block}
 @font-face{font-family:"XMasFlower";src:url("assets/fonts/xmas-flower.woff2") format("woff2");font-weight:600;font-display:swap}
 /* [v2.29] 大首字 T 专用（用户选定 Great Vibes）；fontsource latin 子集，42KB */
 @font-face{font-family:"GreatVibes";src:url("assets/fonts/great-vibes.woff2") format("woff2");font-weight:400;font-display:block}
-/* 上传弹窗专用（用户 2026-12-10 从 20 款样张里点了「阿里妈妈东方大楷」）。
-   一开始只喂菜单那两行字；2026-12-11 菜单只剩图标，文案搬进点进去那一屏，跟着用在
-   标题 / 送出 / 框内提示 三处；同日末他再加一句"输入的文本的字体也要采用跟「写一段祝福」一样的字体"，
-   于是**写入框 #u-body 也算一处**——这就把子集问题逼出来了：原来 343 码位只覆盖"页面自己会写的字"，
-   用户随手打的字大多不在里面（会一个字楷体一个字黑体）。先扩到 1812 码位 / 579KB（常用前 1500），
-   **同日末用户一句"把字体全量下载吧"，现在不分发了、直接放整份**：
-   **7017 码位 / 2.43MB**（源件 4.93MB TTF 整份转 woff2，没有再裁；`glyf` 占源件 98.1%，
-   所以没有 GSUB/GPOS 之类的表可以再砍，砍不动）。整份的意义是量到的：**GB2312 国标简体 6763 字
-   100% 覆盖**（1812 子集只有 25.02%），也就是留言里会出现的简体字基本不会掉字了。
-   仍然要告诉他两个边界：汉字区 U+4E00–9FFF 共 20992 码位，这支收了 6763 个（32.2%），
-   **繁体与人名罕用字仍然缺**（实测缺 龍鳳雲飛紅艷輝軍軒偉傑穎玥囍強濤貞靜麗陽鋒……），
-   缺的那些字会掉回系统字体（`-apple-system,"PingFang SC","Microsoft YaHei"`），一个词里半楷半黑；
-   要连繁体都吃下得换家族（思源宋体那类 20MB+），不是把这支再裁大点能解决的。
-   这个家族不在 Google Fonts 上，字源是 jsDelivr 的 cn-fontsource 分包（67 个 unicode-range 切片）
-   pyftmerge 合并出来的原件（只在本地 tools/_raw/，不入库）。许可见 FONTS-NOTICE.md。
-   URL 上那个 `?v=` 是**必须升的缓存号**：换字体不换号，老访客会继续用缓存里那份旧的，
-   表现正好是"他打的字还是黑体"，从外面根本看不出来是缓存。
-   font-display 用 **swap**（不写 block）：2.43MB 在手机网上不可见期会真的被看见。
-   好消息是**这 2.43MB 不在首屏**——`@font-face` 是"渲染到才下载"，用它的四处（弹窗标题 / 送出 /
-   提示 / 写入框）都在 `display:none` 的 `#uform` 里，所以只有点开上传弹窗那一下才开始取，
-   看树的人一个字节都不多下载。代价是第一次点开弹窗会先看到系统字体、楷体到了再换脸
-   （逐字进场只演 opacity/transform，换脸不跳位），第二次起走缓存。 */
-@font-face{font-family:"XMasKai";src:url("assets/fonts/xmas-kai.woff2?v=20261211b") format("woff2");font-weight:400;font-display:swap}
+/* 上传表单、留言输入和照片墙共用完整的 7017 个码位。以下按需分包规则由 dev/build_kai.py 生成。 */
+/* XMasKai:start */
+@font-face{font-family:"XMasKai";src:url("assets/fonts/xmas-kai-common.woff2?v=43ee6adc43") format("woff2"),url("assets/fonts/xmas-kai.woff2?v=20261211b") format("woff2");font-weight:400;font-display:swap;unicode-range:U+20-7E,U+A0,U+A5,U+B1,U+B7,U+D7,U+F7,U+2013-2014,U+2018-201A,U+201C-201D,U+2026,U+2190-2193,U+2212,U+221A,U+2248,U+2460-2469,U+25A0-25A1,U+25B2-25B3,U+25C6-25C7,U+25CB,U+25CE-25CF,U+2605-2606,U+3001-3002,U+3007-300D,U+3010-3011,U+3014-3015,U+3220-3229,U+4E00,U+4E07,U+4E0A-4E0B,U+4E0D-4E0E,U+4E16,U+4E1A,U+4E2A,U+4E3B,U+4E48,U+4E50,U+4E5F,U+4E86,U+4E8B,U+4EA4,U+4EAB,U+4EAE,U+4EB2,U+4EBA,U+4EC0,U+4ECA,U+4ECE,U+4EE5,U+4EEC,U+4EF6,U+4EFD,U+4F1A,U+4F20,U+4F34,U+4F3C,U+4F4F,U+4F53,U+4F59,U+4F5C,U+4F60,U+4FDD,U+5065,U+50CF,U+513F,U+5143-5145,U+5148-5149,U+516C,U+5174,U+5185,U+518D,U+5199,U+51AC,U+51FA,U+5206-5207,U+5229,U+522B,U+5230,U+523B,U+524D,U+529B,U+529F-52A1,U+52A8,U+52AA,U+53BB,U+53CB,U+53D1,U+53D6,U+53E3,U+53E5,U+53EA,U+53EF,U+53F3,U+5408-5409,U+540E,U+5411,U+5417,U+5427,U+542C,U+5440,U+5450,U+5462,U+548C,U+54C7-54C8,U+54D2,U+54DF,U+54E6,U+54EA,U+5531,U+554A,U+5566,U+5594,U+559C,U+55EF,U+563F,U+56DE,U+56FE,U+5723,U+5728,U+5766,U+586B,U+5899,U+58EB,U+5915,U+591A,U+591C,U+591F,U+5927,U+5929-592A,U+5931,U+5934,U+5954,U+5973,U+597D,U+5982,U+5988,U+59B9,U+59CB,U+59D0,U+5B50,U+5B57,U+5B66,U+5B69,U+5B89,U+5B9D,U+5BA1,U+5BB6,U+5BB9,U+5C0F,U+5C31,U+5C71,U+5C81,U+5DE5-5DE6,U+5DF1-5DF2,U+5E06,U+5E0C,U+5E38,U+5E73-5E74,U+5E78,U+5EB7,U+5EF6,U+5F00,U+5F0F,U+5F1F-5F20,U+5F85,U+5F88,U+5F97,U+5FC3,U+5FE7,U+5FEB,U+5FF5,U+600E,U+6015,U+60CA,U+60DC,U+60F3,U+610F,U+611F,U+613F,U+6210-6211,U+6216,U+6240,U+6267,U+628A,U+62B1,U+62E5,U+6301,U+6362,U+63D0,U+652F,U+6536,U+6548,U+6587,U+65AD,U+65B0,U+65B9,U+65E0,U+65E5-65E6,U+65F6,U+660E,U+661F,U+6625,U+662F,U+6682,U+6696,U+6700,U+6708-6709,U+670B,U+670D,U+671B,U+671F,U+672A,U+6765,U+679C,U+67D4,U+6811,U+6837-6838,U+683C,U+68A6,U+68D2,U+6B21-6B22,U+6B47,U+6B62-6B65,U+6BB5,U+6BCF,U+6C14,U+6C38,U+6CA1,U+6CB9,U+6D6A,U+6D77,U+6D88,U+6E29,U+6E90,U+6EDA,U+6EE1,U+6F02,U+6F2B,U+70B9,U+70ED,U+7167,U+7231,U+7238,U+7247,U+7269,U+7279,U+73B0,U+73CD,U+751C,U+751F,U+7537,U+754C,U+7559,U+767D,U+7684,U+7686,U+76F4,U+76F8,U+770B,U+771F,U+7740,U+77AC,U+786E,U+793A,U+793C,U+795D,U+7965,U+798F,U+7A0B,U+7A0D,U+7A7A,U+7AEF,U+7B11,U+7B49,U+7BA1,U+7C89,U+7CD6,U+7EA2,U+7EA6,U+7EBF,U+7ECF,U+7ED9,U+7EDC,U+7EEA,U+7EED,U+7F18,U+7F51,U+7F8E,U+8001,U+8005,U+800C,U+8036,U+80DC,U+80FD,U+81EA,U+81F3,U+8272,U+8282,U+8292,U+82B1,U+82F9,U+84DD,U+85CF,U+8651,U+871C,U+884C,U+88AB,U+8981,U+89C1,U+8A00,U+8BA4,U+8BA9,U+8BB0,U+8BB8,U+8BC6,U+8BD5,U+8BDA,U+8BDE,U+8BF7,U+8C01,U+8C22,U+8D1D,U+8D22,U+8D25,U+8D74,U+8D77,U+8D85,U+8D8A,U+8EAB,U+8FB9,U+8FC7,U+8FD0,U+8FD8-8FD9,U+8FDB-8FDC,U+9001,U+9009,U+9014,U+901A,U+9042,U+9047,U+90FD,U+91CC-91CD,U+94C3,U+94DB,U+9526,U+957F,U+95EA,U+95F4,U+9650,U+9664,U+966A,U+96EA,U+987A,U+987E,U+98CE,U+9AD8,U+9E7F,U+FB01-FB04,U+FE10-FE16,U+FE19,U+FE31,U+FE35-FE36,U+FE39-FE42,U+FE47-FE48,U+FF01,U+FF08-FF09,U+FF0C-FF0D,U+FF0F,U+FF1A-FF1B,U+FF1F,U+FF21-FF3D,U+FF41-FF5A,U+FF5C,U+FF5E,U+FFE5}
+@font-face{font-family:"XMasKai";src:url("assets/fonts/xmas-kai-1.woff2?v=1409f0b2ee") format("woff2"),url("assets/fonts/xmas-kai.woff2?v=20261211b") format("woff2");font-weight:400;font-display:swap;unicode-range:U+4E01-4E06,U+4E08-4E09,U+4E0C,U+4E0F-4E15,U+4E17-4E19,U+4E1B-4E29,U+4E2B-4E3A,U+4E3C-4E47,U+4E49-4E4F,U+4E51-4E5E,U+4E60-4E85,U+4E87-4E8A,U+4E8C-4EA3,U+4EA5-4EAA,U+4EAC-4EAD,U+4EAF-4EB1,U+4EB3-4EB9,U+4EBB-4EBF,U+4EC1-4EC9,U+4ECB-4ECD,U+4ECF-4EE4,U+4EE6-4EEB,U+4EED-4EF5,U+4EF7-4EFC,U+4EFE-4F19,U+4F1B-4F1F,U+4F21-4F33,U+4F35-4F3B,U+4F3D-4F4E,U+4F50-4F52,U+4F54-4F58,U+4F5A-4F5B,U+4F5D-4F5F,U+4F61-4FDC,U+4FDE-5064,U+5066-50CE,U+50D0-513E,U+5140-5142,U+5146-5147,U+514A-516B,U+516D-5173,U+5175-5184,U+5186-518C,U+518E-5198,U+519A-51AB,U+51AD-51F9,U+51FB-5205,U+5208-5228,U+522A,U+522C-522F,U+5231-523A,U+523C-524C,U+524E-529A,U+529C-529E,U+52A2-52A7,U+52A9,U+52AB-53BA,U+53BC-53CA,U+53CC-53D0,U+53D2-53D5,U+53D7-53E2,U+53E4,U+53E6-53E9,U+53EB-53EE,U+53F0-53F2,U+53F4-5407,U+540A-540D,U+540F-5410,U+5412-5416,U+5418-5426,U+5428-542B,U+542D-543F,U+5441-544F,U+5451-5461,U+5463-548B,U+548D-54C6,U+54C9-54D1,U+54D3-54DE,U+54E0-54E5,U+54E7-54E9,U+54EB-5530,U+5532-5549,U+554B-5565,U+5567-5593,U+5595-559B,U+559D-55EE,U+55F0-563E,U+5640-56DD,U+56DF-56FD,U+56FF-5722,U+5724-5727,U+5729-5765,U+5767-586A,U+586C-5898,U+589A-58EA,U+58EC-5914,U+5916-5919,U+591B,U+591D-591E,U+5920-5926,U+5928,U+592B-5930,U+5932-5933,U+5935-5953,U+5955-5960}
+@font-face{font-family:"XMasKai";src:url("assets/fonts/xmas-kai-2.woff2?v=b38bb65443") format("woff2"),url("assets/fonts/xmas-kai.woff2?v=20261211b") format("woff2");font-weight:400;font-display:swap;unicode-range:U+5962-5972,U+5974-597C,U+597E-5981,U+5983-5987,U+5989-59B8,U+59BA-59CA,U+59CC-59CF,U+59D1-5B4F,U+5B51-5B56,U+5B58-5B65,U+5B67-5B68,U+5B6A-5B88,U+5B8A-5B9C,U+5B9E-5BA0,U+5BA2-5BB5,U+5BB7-5BB8,U+5BBA-5C0E,U+5C10-5C30,U+5C32-5C70,U+5C72-5C80,U+5C82-5DE4,U+5DE7-5DF0,U+5DF3-5E05,U+5E07-5E0B,U+5E0D-5E37,U+5E39-5E72,U+5E75-5E77,U+5E79-5EB6,U+5EB8-5EF5,U+5EF7-5EFF,U+5F01-5F0E,U+5F10-5F1E,U+5F21-5F84,U+5F86-5F87,U+5F89-5F96,U+5F98-5FC2,U+5FC4-5FE6,U+5FE8-5FEA,U+5FEC-5FF4,U+5FF6-600D,U+600F-6014,U+6016-60C9,U+60CB-60DB,U+60DD-60F2,U+60F4-610E,U+6110-611E,U+6120-613E,U+6140-620F,U+6212-6215,U+6217-623F,U+6241-6266,U+6268-6289,U+628B-62B0,U+62B2-62E4,U+62E6-6300,U+6302-6361,U+6363-63CF,U+63D1-652E,U+6530-6535,U+6537-6547,U+6549-6586,U+6588-65AC,U+65AE-65AF,U+65B1-65B8,U+65BA-65DF,U+65E1-65E4,U+65E7-65E9}
+@font-face{font-family:"XMasKai";src:url("assets/fonts/xmas-kai-3.woff2?v=78228d112a") format("woff2"),url("assets/fonts/xmas-kai.woff2?v=20261211b") format("woff2");font-weight:400;font-display:swap;unicode-range:U+65EC-65F5,U+65F7-660D,U+660F-661E,U+6620-6624,U+6626-662E,U+6630-6681,U+6683-6695,U+6697-66FF,U+6701-6707,U+670A,U+670C,U+670E-671A,U+671C-671E,U+6720-6729,U+672B-6764,U+6766-679B,U+679D-67D3,U+67D5-6810,U+6812-6836,U+6839-683B,U+683D-68A5,U+68A7-68D1,U+68D3-6B20,U+6B23-6B46,U+6B48-6B61,U+6B66-6BB4,U+6BB6-6BCE,U+6BD0-6C13,U+6C15-6C37,U+6C39-6CA0,U+6CA2-6CB8,U+6CBA-6D69,U+6D6B-6D76,U+6D78-6D87,U+6D89-6E28,U+6E2A-6E8F,U+6E91-6ED9,U+6EDB-6EE0,U+6EE2-6F01,U+6F03-6F2A,U+6F2C-70B8,U+70BA-70EC,U+70EE-7166,U+7168-7230,U+7232-7237,U+7239-7246,U+7248-7268,U+726A-7278,U+727A-73AF,U+73B1-73CC,U+73CE-73F2}
+@font-face{font-family:"XMasKai";src:url("assets/fonts/xmas-kai-4.woff2?v=1f69161f09") format("woff2"),url("assets/fonts/xmas-kai.woff2?v=20261211b") format("woff2");font-weight:400;font-display:swap;unicode-range:U+7403-751B,U+751D-751E,U+7520-7536,U+7538-754B,U+754D-7558,U+755A-767C,U+767E-7683,U+7685,U+7687-76F3,U+76F5-76F7,U+76F9-770A,U+770C-771E,U+7720-773F,U+7741-77AB,U+77AD-786D,U+786F-7939,U+793B,U+793D-795C,U+795E-7964,U+7966-798E,U+7990-7A0A,U+7A0C,U+7A0E-7A79,U+7A7B-7AEE,U+7AF0-7B10,U+7B12-7B48,U+7B4A-7BA0,U+7BA2-7C88,U+7C8A-7CD5,U+7CD7-7EA1,U+7EA3-7EA5,U+7EA7-7EBE,U+7EC0-7ECE,U+7ED0-7ED8,U+7EDA-7EDB,U+7EDD-7EE9,U+7EEB-7EEC,U+7EEE-7F17,U+7F19-7F50,U+7F52-7F8D,U+7F8F-8000,U+8002-8004,U+8006-800B,U+800D-8035,U+8037-80DB,U+80DD-80FC,U+80FE-816E}
+@font-face{font-family:"XMasKai";src:url("assets/fonts/xmas-kai-5.woff2?v=d3ff272794") format("woff2"),url("assets/fonts/xmas-kai.woff2?v=20261211b") format("woff2");font-weight:400;font-display:swap;unicode-range:U+8170-81E9,U+81EB-81F2,U+81F4-8271,U+8273-8281,U+8283-8291,U+8293-82B0,U+82B2-82F8,U+82FA-84DC,U+84DE-85CE,U+85D0-8650,U+8652-871B,U+871D-884B,U+884D-88AA,U+88AC-8980,U+8982-89C0,U+89C2-89FF,U+8A01-8BA3,U+8BA5-8BA8,U+8BAA-8BAF,U+8BB1-8BB7,U+8BB9-8BC5,U+8BC7-8BD4,U+8BD6-8BD9,U+8BDB-8BDD,U+8BDF-8BF6,U+8BF8-8C00,U+8C02-8C21,U+8C23-8D1C,U+8D1E-8D21,U+8D23-8D24,U+8D26-8D73,U+8D75-8D76,U+8D78-8D84,U+8D86-8D89,U+8D8B-8EAA,U+8EAC-8F83}
+@font-face{font-family:"XMasKai";src:url("assets/fonts/xmas-kai-6.woff2?v=d1530482cb") format("woff2"),url("assets/fonts/xmas-kai.woff2?v=20261211b") format("woff2");font-weight:400;font-display:swap;unicode-range:U+8F84-8FB8,U+8FBA-8FC6,U+8FC8-8FCF,U+8FD1-8FD7,U+8FDA,U+8FDD-9000,U+9002-9008,U+900A-9013,U+9015-9019,U+901B-9041,U+9043-9046,U+9048-90FC,U+90FE-91CB,U+91CE-94C2,U+94C4-94DA,U+94DC-9525,U+9527-957E,U+9580-95E9,U+95EB-95F3,U+95F5-964F,U+9651-9663,U+9665-9669,U+966B-96E9,U+96EB-9879,U+987B-987D,U+987F-98CD,U+98CF-9AD7,U+9AD9-9E7E,U+9E80-9FA0}
+/* XMasKai:end */
 .flower{font-family:"XMasFlower",cursive}
 
 /* 两张画布：#gl 是 WebGL2（树、星云、照片、散字全在里面），#sky 只剩一件活——
@@ -126,41 +113,20 @@ body{
   left:max(calc(var(--sa-l) + 18px), 7vw);   /* 靠左但不贴角 */
   top:max(calc(var(--sa-t) + 8px), 13vh);
   font-family:"XMasFlower",cursive;font-weight:700;font-size:var(--fs-flower);
-  color:var(--ink);letter-spacing:.02em;opacity:0;transition:opacity 1.2s ease;
-  /* 放大后压在画布上：辉光压掉 .tshadow 的暗边，字才有"发光"而不是"贴纸" */
-  text-shadow:0 2px 6px rgba(6,8,15,.55),0 0 16px rgba(255,214,170,.50),0 0 40px rgba(255,186,140,.28);
+  --ice:#a5dfff;--blush:#ffc0d6;
+  color:var(--ice);letter-spacing:.02em;opacity:0;transition:opacity 1.2s ease;
+  text-shadow:0 2px 5px rgba(6,8,15,.70);
   pointer-events:none
 }
-/* [v2.35] 花体祝福语改用"树的配色"渐变。色值不是随手挑的：取 tree-gl.js 的 THEME.palette，
-   过同一条色调映射（color = 1 - exp(-hdr*exposure)，exposure 1.05，再 pow 1.04、转 sRGB），
-   得到屏幕上树实际的几族色——暖金 #f5eecf、粉 #f2daeb、珍珠白 #fbf9fa、深玫 #e9c3df。
-   这里把它们的饱和度提回一档（bloom 会把粒子吹到接近纯白，直接用会看着像白字），
-   拼成 暖金 → 粉 → 珍珠白 → 深玫 → 暖金 的横向渐变，跟树同一族色、又不糊成一片白。
-   注意 text-shadow 必须换成 drop-shadow：字形被 clip 成透明后，text-shadow 只会糊出暗边。 */
+#corner .blush{color:var(--blush)}
 @supports ((-webkit-background-clip:text) or (background-clip:text)){
   #corner{
-    /* [2026-12-13] 整条往上提亮一档（他："颜色可以调亮一点，同色相"、"跟旁边的上传按钮颜色一致"）：
-       **H 与 S 一个都没动**（41/325/47/322/39°、饱和 71~100% 原样），只把 HSL 的 L 抬 6~11 个点
-       （82.9→91.0、88.4→93.9、98.2→98.4、83.9→92.9、87.6→94.9），
-       也就是"同一个颜色的亮一档版本"，不是"往白里褪"。五档平均亮度 227.6 → 241.7（+6.2%），
-       字身那一片正好落到上传键 --ink:#F4F1E8（L 93%）的亮度上。实拍核对见 shoot_corner.py。 */
-    background-image:linear-gradient(98deg,#fff0d1 0%,#ffe0f2 26%,#fffdf7 52%,#fae0f1 74%,#fff6e5 100%);
+    background-image:linear-gradient(90deg,var(--ice) 25%,#d6d5f3 42%,var(--blush) 60%);
     -webkit-background-clip:text;background-clip:text;
-    -webkit-text-fill-color:transparent;color:transparent;
     text-shadow:none;
-    filter:drop-shadow(0 2px 5px rgba(6,8,15,.70)) drop-shadow(0 0 15px rgba(255,196,150,.42));
+    filter:drop-shadow(0 2px 5px rgba(6,8,15,.70))
   }
-  /* 极慢的流光：只有 20 来个字符，重绘成本可以忽略；减弱动画系统下关掉（§12.4） */
-  @media (prefers-reduced-motion:no-preference){
-    #corner{
-      background-size:210% 100%;
-      animation:cornerSheen 11s ease-in-out infinite
-    }
-    @keyframes cornerSheen{
-      0%,100%{background-position:0% 50%}
-      50%{background-position:100% 50%}
-    }
-  }
+  #corner,#corner .blush{color:transparent;-webkit-text-fill-color:transparent}
 }
 #corner.on{opacity:.92}
 #corner.hide{opacity:0}      /* 文字模式（点树炸字）里整条退场，回到树形自动淡回 */
@@ -193,11 +159,41 @@ body{
   padding:0 6px;
   color:var(--ink);cursor:pointer
 }
-/* [v2.37] 手机端这条胶囊的位置：原始 18px 用户嫌偏下，v2.36 上移 8px 到 10px 又嫌偏高，
-   所以折中取 **14px**（相对原始位置净上移 4px）。只压 touch，桌面保持 18px 不动。
-   写法：原来的 +6px 改成 +2px = 净上移 4px，有刘海和无刘海的机型**都是**上移 4px，
-   不会因为 --sa-t 变大而多移；max(...,8px) 是防呆下限，-safe-area 取到 0 也不会贴死顶边。 */
 html.touch #topbar{ top:max(calc(var(--sa-t) + 2px), 8px); }
+#rotateHint{
+  position:absolute;right:calc(100% + 10px);top:50%;transform:translateY(-50%);
+  display:none;white-space:nowrap;
+  color:#fff;font:400 16px/1.5 "XMasKai",serif;letter-spacing:.055em;
+  -webkit-text-stroke:.035em rgba(0,0,0,.85);
+  pointer-events:none;opacity:0
+}
+#rotateHint > span{display:flex;align-items:center;gap:6px}
+#rotateHint svg{opacity:.72;height:1em}
+@media (orientation:portrait) and (min-width:296px){
+  html.touch:not(.landsc):not(.kb) #rotateHint{display:flex}
+  #rotateHint.on{opacity:1}
+}
+@media (prefers-reduced-motion:no-preference){
+  #rotateHint{transition:opacity .65s ease}
+  #rotateHint.on > span{animation:hintPulse 3s ease-in-out .65s infinite}
+  @keyframes hintPulse{45%,55%{opacity:0}}
+}
+@media (max-width:359px){
+  #rotateHint{font-size:14px}
+}
+@media (max-width:310px){
+  #rotateHint{right:calc(100% + 6px);letter-spacing:0}
+  #rotateHint > span{gap:3px}
+  #rotateHint svg{width:5px}
+}
+/* 竖屏时上、右共用同一间距，避开刘海和圆角。 */
+@media (orientation:portrait){
+  html.touch:not(.landsc) #topbar{
+    --topbar-inset:max(12px, env(safe-area-inset-top, 0px) + 2px, env(safe-area-inset-right, 0px) + 2px);
+    top:var(--topbar-inset);
+    right:var(--topbar-inset)
+  }
+}
 /* [v2.56] 手机横屏时再往上一点（用户：横屏下三个按钮偏下）。
    用 html.touch.landsc 而不是 orientation 媒体查询：走 CSS 旋转兜底时真实 orientation 还是 portrait，
    而 landsc 类是按逻辑宽高判的（SPLIT && LAND），真横屏和兜底两种都能盖到。 */
@@ -663,12 +659,10 @@ html.touch #u-body{font-size:16px}
 /* CSS 旋转兜底：整个 body 顺时针转 90°，宽高由 JS 按 visualViewport 实时写
    （iOS 的 vh 含工具栏，按它量会拉伸画布）。输入坐标在 toLocal 里反算。 */
 html.rotl body{transform-origin:0 0;transform:rotate(90deg) translateY(-100%)}
-/* [v2.68] 兜底档：整个 body 被 CSS 转 90°，浏览器仍当竖屏，所以横向定位只能用 vw/vh 里
-   指向"旋转后宽度"的那一支。字号原先这里单独一档（上限 47px，与 --fs-flower 统一），
-   [2026-12-13] 起并到下面那条横屏 clamp 里，两处同一个数，不再各写各的。 */
+/* 页面旋转时取消竖屏居中，浏览器顶部安全区转到了画面左边。 */
 html.rotl #corner{
-  left:calc(var(--sa-l) + 18px);right:auto;width:max-content;transform:none;
-  top:calc(var(--sa-t) + 10px)
+  right:auto;width:max-content;transform:none;
+  --rotated-inset:max(calc(var(--sa-t) + 10px),var(--sa-l))
 }
 /* [v2.80] 手机横屏单独一档字号。47px 在 844×390 的横屏里占了 12.1% 的屏高
    （竖屏 39px 只占 4.6%），视觉上重得离谱。改成按屏高算：844×390 下约 34px，
@@ -680,6 +674,10 @@ html.rotl #corner{
    留着旧数字只会让人以为兜底另有尺寸。 */
 html.rotl #corner,
 html.touch.landsc #corner{
+  /* 两种横屏都按短边定位，补偿手写字体上方比左侧多出的留白。 */
+  --corner-inset:max(10vmin,var(--rotated-inset,max(calc(var(--sa-t) + 6px),var(--sa-l))));
+  top:var(--corner-inset);
+  left:calc(var(--corner-inset) + .17em);
   font-size:clamp(18px,7.7vh,32px)
 }
 /* [v2.9] 文字模式照片墙（右 3/5）：原生移植 React Bits DriftWall ——
@@ -747,21 +745,13 @@ html.touch.landsc #corner{
 #wfocus{position:fixed;z-index:6;left:38%;right:0;top:0;bottom:0;display:grid;place-items:center;
   pointer-events:none;opacity:0;transition:opacity .38s ease}
 #wfocus.on{opacity:1}
-#wfocus .pic{margin:0;display:flex;flex-direction:column;align-items:center;gap:10px;
-  transform:scale(.88);transition:transform .5s cubic-bezier(.22,1,.36,1)}
+#wfocus .pic{position:relative;margin:0;transform:scale(.96);transition:transform .32s cubic-bezier(.22,1,.36,1)}
 #wfocus.on .pic{transform:none}
-#wfocus img{display:block;max-width:min(88%,46vw);max-height:74vh;border-radius:14px;
-  box-shadow:0 34px 90px -26px rgba(0,0,0,.9),0 0 0 1px rgba(255,222,164,.30)}
-/* [v2.17] 手机横屏：字带只占左边三成多，右边整幅可以让给照片。以前 46vw 封顶，
-   2.2:1 的图在 852 屏上只有 392×178，等于没放大；放宽到 62vw / 84vh（≈528×240）。
-   [v2.31] 上限别再走 vw/vh——CSS 旋转兜底（html.rotl）时 vw/vh 量的还是物理竖屏视口，
-   62vw 只剩 273px；改由 resize() 按逻辑 W/H 写 --wf-maxw/--wf-maxh 像素值。
-   [v2.32] 用户：大图只占右侧墙区、左边字带要露着，别全屏——容器回到 left:34%，
-   照片在剩余 66% 里按 94% 撑满（≈0.62W 宽），高度上限 H−56 给日期字幕留位。 */
+#wfocus img{display:block;width:min(46vw,calc(74vh * var(--photo-ar,1)));
+  aspect-ratio:var(--photo-ar,1);object-fit:contain;border-radius:14px}
+/* 放大图只显示图片本身：透明 PNG 不垫底、不描边、不加暗影（第三页同样如此）。 */
 html.touch.landsc #wfocus{left:34%}
-html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-maxh,84vh)}
-#wfocus .cap{font:600 14px/1.2 "XMasFlower",-apple-system,"PingFang SC",sans-serif;letter-spacing:.08em;
-  color:rgba(255,243,230,.74);text-shadow:0 1px 8px rgba(0,0,0,.6)}
+html.touch.landsc #wfocus img{width:min(var(--wf-maxw,62vw),calc(var(--wf-maxh,84vh) * var(--photo-ar,1)))}
 /* ================== [v2.86] 墙上的文字卡（拍立得框） ==================
    样式口径是用户逐轮定下的（2026-12-12）：白卡、**不要内框**、正文黑 #111318、
    日期中灰且比正文小、贴纸**每张都要有**，而贴纸的角度/颜色/贴哪个角由 hash 定死
@@ -803,5 +793,53 @@ html.touch.landsc #wfocus img{max-width:var(--wf-maxw,62vw);max-height:var(--wf-
   -webkit-overflow-scrolling:touch;scrollbar-width:none;line-height:1.95;
   font-size:clamp(14px,1.35vw,17px)}
 #wfocus .pap .bd::-webkit-scrollbar{display:none}
+/* From Uiverse.io by catraco - https://uiverse.io/catraco/plastic-moth-91
+   MIT License, Copyright (c) catraco (Catraco) */
+#wall-like:not([hidden]){
+  --heart-color:rgb(255,91,137);
+  position:absolute;right:6px;bottom:5px;z-index:2;pointer-events:auto;
+  display:flex;align-items:center;gap:6px;padding:0 11px;height:34px;
+  font:600 14px/1 system-ui,sans-serif;font-variant-numeric:tabular-nums;
+  border-radius:22px;background:rgba(21,16,30,.72);color:white;
+  box-shadow:0 2px 10px #0002;backdrop-filter:blur(10px);transition:.3s
+}
+#wfocus .pap #wall-like{background:#fff0f5;color:#83334f;box-shadow:none}
+#wfocus.tx .pola:has(#wall-like:not([hidden])) .bd{bottom:48px}
+#wall-like input{
+  position:absolute;inset:-5px 0;width:100%;height:44px;opacity:0;
+  margin:0;z-index:20;cursor:pointer;touch-action:manipulation
+}
+#wall-like:focus-within:has(input:focus-visible){outline:2px solid var(--heart-color);outline-offset:2px}
+#wall-like .like-icon{position:relative;width:20px;height:20px;display:grid;place-items:center;pointer-events:none}
+#wall-like svg{position:absolute;width:100%;height:100%;fill:var(--heart-color)}
+#wall-like .like-filled{display:none;animation:wall-like-fill 1s}
+#wall-like .like-burst{
+  display:none;width:200%;height:200%;stroke:var(--heart-color);stroke-width:2px;
+  animation:wall-like-burst .5s forwards
+}
+#wall-like input:checked ~ .like-icon .like-filled,
+#wall-like input:checked ~ .like-icon .like-burst{display:block}
+@keyframes wall-like-fill{
+  0%{transform:scale(0)}
+  25%{transform:scale(1.2)}
+  50%{transform:scale(1);filter:brightness(1.5)}
+}
+@keyframes wall-like-burst{
+  0%{transform:scale(0)}
+  50%{opacity:1;filter:brightness(1.5)}
+  100%{transform:scale(1.4);opacity:0;display:none}
+}
 html.touch #wfocus .pap .pola{width:min(90%,360px)}
+html.landsc #wall .pola .dt,html.landsc #wfocus .pap .dt{
+  top:0;margin-top:8%;transform:none;line-height:1
+}
+html.landsc #wall .pola .bd{top:max(21%,calc(var(--pw) * .08 + var(--pfs) + 2px))}
 @media (prefers-reduced-motion:reduce){.pola,#wfocus .pap .pola{transition:none}}
+
+/* 无公开内容时保留星空，首条投稿到达后自动隐藏。 */
+#wall.empty::after{
+  content:"✧　留下第一份祝福　✧";position:absolute;left:68%;top:50%;
+  transform:translate(-50%,-50%);white-space:nowrap;color:var(--dust-gold);
+  font:clamp(14px,2vw,24px) "XMasKai",serif;letter-spacing:.12em;
+  text-shadow:0 0 16px #f7bd7177;pointer-events:none
+}

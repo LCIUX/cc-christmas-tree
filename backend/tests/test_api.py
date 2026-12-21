@@ -19,6 +19,27 @@ from backend.tests.dbprobe import query, query_one
 SHA1 = re.compile(r"^[0-9a-f]{40}$")
 
 
+def test_wall_likes(client, admin, unique_ip):
+    photo = helpers.upload_image(client, image=helpers.unique_image(640, 480), headers=unique_ip())
+    text = helpers.upload_text(client, headers=unique_ip())
+    a, b = "a" * 32, "b" * 32
+    for result in (photo, text):
+        key = result.json()["data"]["id"]
+        path = f"/api/submissions/{key}/likes"
+        def vote(token, **extra):
+            return client.post(path, json={"token": token, **extra})
+        assert vote(a).json()["data"] == {"count": 0, "liked": False}
+        assert vote(a, liked=True).json()["data"] == {"count": 1, "liked": True}
+        assert vote(a, liked=True).json()["data"]["count"] == 1
+        assert vote(b, liked=False).json()["data"] == {"count": 1, "liked": False}
+        assert vote(b, liked=True).json()["data"]["count"] == 2
+        assert vote(a, liked=False).json()["data"] == {"count": 1, "liked": False}
+        assert vote(b).json()["data"] == {"count": 1, "liked": True}
+        assert vote("bad", liked=True).status_code == 422
+        helpers.reject(client, admin, key)
+        assert vote(a, liked=True).status_code == vote(a).status_code == 404
+
+
 # ---------------------------------------------------------------- 图片口
 def test_传图当场就公开_201_带_location(client, unique_ip):
     r = helpers.upload_image(client, image=helpers.unique_image(640, 480),
@@ -91,8 +112,10 @@ def test_图片重编码后当场给出可用的_url(client, unique_ip):
     image = r.json()["data"]
     assert image["status"] == "approved"
 
-    # 回执里没有 image 块（Receipt 只回状态与位置），要拿公开视图确认
-    detail = client.get(f"/api/submissions/{r.json()['data']['id']}").json()["data"]
+    # 上传后可以直接展示，回执和公开详情仅包含相同的公开字段。
+    detail = image["submission"]
+    assert detail == client.get(image["location"]).json()["data"]
+    assert not {"source_ip", "user_agent", "preview_url", "reject_reason"} & detail.keys()
     img = detail["image"]
     assert SHA1.match(img["url"].rsplit("/", 1)[1].split(".")[0])
     assert client.get(img["url"]).status_code == 200
@@ -105,6 +128,7 @@ def test_图片重编码后当场给出可用的_url(client, unique_ip):
 def test_传文字当场就公开(client, unique_ip):
     r = helpers.upload_text(client, text="圣诞快乐呀", nickname="阿澄", headers=unique_ip())
     assert r.status_code == 201, r.text
+    assert r.json()["data"]["submission"] is None
     item_id = r.json()["data"]["id"]
     body = client.get(f"/api/submissions/{item_id}").json()["data"]
     assert body["text"] == "圣诞快乐呀" and body["nickname"] == "阿澄"
@@ -254,9 +278,11 @@ def test_打开_REQUIRE_APPROVAL_才回到先审后发(fresh_client, admin, uniq
 def test_先审后发时未公开图只有签名预览能取到(fresh_client, admin, unique_ip):
     with fresh_client(require_approval=1) as c:
         r = helpers.upload_image(c, image=helpers.unique_image(metadata=True), headers=unique_ip())
+        assert r.status_code == 202 and r.json()["data"]["submission"] is None
         item_id = r.json()["data"]["id"]
         detail = c.get(f"/api/admin/submissions/{item_id}", headers=admin).json()["data"]
         sha1 = helpers.sha1_from_url(detail["image"]["url"])
+        assert sha1 not in r.text
         assert c.get(f"/api/media/{sha1}.webp").status_code == 404
         assert c.get(f"/api/media/{sha1}-thumb.webp").status_code == 404
 
@@ -285,11 +311,16 @@ def test_下架过的图允许重新上传(client, admin, unique_ip):
     assert again.status_code == 201, again.text
 
 
+def test_small_upload(client, unique_ip):
+    image = helpers.make_image(50, 50, salt=91)
+    result = helpers.upload_image(client, image=image, headers=unique_ip())
+    assert result.status_code == 201, result.text
+
+
 def test_坏图片的报错码各就各位(client, unique_ip):
     cases = [
         (b"\x00\x01\x02 not an image at all", 415, "unsupported_media_type"),
         (b"<svg xmlns='http://www.w3.org/2000/svg'/>", 415, "unsupported_media_type"),
-        (helpers.make_image(50, 50, salt=91), 422, "unprocessable"),
     ]
     for payload, status, code in cases:
         r = helpers.upload_image(client, image=payload, headers=unique_ip())

@@ -1,18 +1,17 @@
 /* 由 tools/port_tree.py 于 2026-12-09 11:57 生成。源：refs/galaxy-christmas-tree（GitHub zwxll/galaxy-christmas-tree）
-   生成命令：python3 tools/port_tree.py     请勿手改本文件。 */
+   生成命令：python3 tools/port_tree.py     当前仓库在移植版上继续维护。 */
 /* ============================================================================
  *  tree-gl.js — 「星河圣诞树」WebGL2 渲染器（零依赖，不用 three.js）
  *
  *  来源：refs/galaxy-christmas-tree（GitHub: zwxll/galaxy-christmas-tree）
  *  本文件由 tools/port_tree.py 从该项目抽取 GLSL 并注入下面的运行时骨架生成，
- *  **不要手改 assets/tree-gl.js**；要改就改 tools/tree_runtime.template.js 然后重跑：
- *      python3 tools/port_tree.py
+ *  当前仓库不含生成器，后续渲染逻辑在此文件维护。
  *
  *  移植范围：12 层粒子（12 道波纹同心环 / 四旋臂星盘 / 丝带主螺旋 / 亮边细丝 /
  *  垂落流苏 / 树内体积填充 / 珠光彩球 / 十字星芒 / 背景星 / 雪花 / 前景光斑 /
- *  外圈补充星尘）+ 丝绸绸带网格 + SDF 五角星 + 六瓣大冰晶 + 1/4 分辨率 3-pass bloom
+ *  外圈补充星尘）+ 丝绸绸带网格 + SDF 五角星 + 轻柔细雪 + 1/4 分辨率 3-pass bloom
  *  + 天空底/地面薄雾/暗角/抖动合成。
- *  未移植：MediaPipe 手势、星云散开（u_scatter 恒 0）、3-2-1 倒计时（u_countdown 恒 -1）、
+ *  未移植：MediaPipe 手势、3-2-1 倒计时（u_countdown 恒 -1）、
  *  照片墙/烟花/supabase 分享。
  * ========================================================================== */
 (function (global) {
@@ -27,6 +26,7 @@
       "in vec3 position;",
       "uniform mat4 modelViewMatrix;",
       "uniform mat4 projectionMatrix;",
+      "uniform vec3 u_flow;",
       "uniform float u_time;",
       "uniform float u_pixelScale;",
       "uniform float u_sizeBoost;",
@@ -40,9 +40,12 @@
       "uniform float u_countdown;",
       "uniform float u_countdownRestore;",
       "uniform bool u_treeVisible;",
+      "uniform bool u_mobile;",
       "uniform bool u_floorVisible;   // [移植改动 B]",
       "uniform highp sampler2D u_digits;",
       "uniform float u_intro;",
+      "uniform float u_ice;",
+      "uniform vec3 u_iceBlue, u_blush;",
       "uniform vec3 u_palette[5];",
       "uniform vec3 u_skyAtmo;",
       "uniform vec3 u_pulseOrigin;",
@@ -125,29 +128,67 @@
       "    if (kind == 4 || kind == 5 || kind == 12) {",
       "      introFade = smoothstep(0.0, 0.22, u_intro);",
       "    } else if (kind == 0 || kind == 6 || kind == 7 || kind == 13 || kind == 14) {",
-      "      float floorP = smoothstep(0.0, 0.38, u_intro);",
-      "      if (floorP <= 0.001) {",
-      "        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);",
-      "        gl_PointSize = 0.0;",
-      "        return;",
+      "      float rr=length(position.xz);",
+      "      float grain=fract(aPhase*11.43);",
+      "      float t=u_intro*4.2;",
+      "      float rad=clamp(rr/16.,0.,1.);",
+      "      float sparkle=smoothstep(.64,1.,grain);",
+      "      if(rr<.9){",
+      "        introFade=smoothstep(0.,.34,t);",
+      "        introScale=.54+.46*smoothstep(.06,.49,t);",
+      "      }else{",
+      "        float lag=.025+.94*pow(rad,.84)+.08*grain;",
+      "        float age=t-lag;",
+      "        float wave=exp(-abs(age-.14)*10.);",
+      "        float echo=exp(-abs(age-.48)*13.);",
+      "        float settle=smoothstep(-.12,.57,age);",
+      "        float light=smoothstep(-.105,.12,age);",
+      "        pTree.xz*=1.-.16*(1.-settle)+.045*wave;",
+      "        pTree.y+=wave*(.12+.36*grain)+echo*.1;",
+      "        introFade=light;",
+      "        introScale=mix(.57,1.,light);",
+      "        introLead=light*(wave*(.88+.93*sparkle)+echo*(.14+.62*sparkle));",
       "      }",
-      "      pTree.xz = rot2(pTree.xz * mix(0.06, 1.0, floorP), (1.0 - floorP) * 2.1);",
-      "      introFade = floorP;",
-      "      introScale = mix(0.45, 1.0, floorP);",
       "    } else {",
-      "      float h = clamp((position.y - 0.5) / 9.2, 0.0, 1.0);",
-      "      float front = smoothstep(0.14, 0.78, u_intro);",
-      "      float appear = smoothstep(h - 0.07, h + 0.06, front * 1.07);",
+      "      // 用粒子高度确定圈数、方位角确定圈内进度，沿原有螺旋逐点显现。",
+      "      // 最后一圈逐渐减速，在进场 80% 时到顶，随后补齐尾部粒子。",
+      "      float slow = clamp((u_intro - .60) / .20, 0., 1.);",
+      "      float rise = min(u_intro, .80) - .065 * slow * slow;",
+      "      // 先让地面涟漪展开。负进度避开粒子渐显区，最后一圈前恢复原节奏。",
+      "      float delay = .064 * (1. - smoothstep(.136, .60, u_intro));",
+      "      float clockP = (rise - .072 - delay) / .663;",
+      "      float finish = max(u_intro - .80, 0.);",
+      "      float front = clockP * (.78 + .22 * clockP) + finish * (.64 + 6. * finish);",
+      "      float h=(position.y-.88)/8.62;",
+      "      float f=(atan(position.z,position.x+.000001)-.35)/6.2831853;",
+      "      float route=clamp((floor(h*4.85-f+.5)+f)/4.85,0.,1.);",
+      "      bool band=kind==1||kind==2;",
+      "      float seed=fract(aPhase*5.54);",
+      "      float behind=front-route;",
+      "      float appear=band ? smoothstep(-.009,.024,behind+.017*(seed-.5))",
+      "                        : smoothstep(.055,.26,front-clamp(h,0.,1.)-.067*seed);",
       "      if (appear <= 0.001) {",
       "        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);",
       "        gl_PointSize = 0.0;",
       "        return;",
       "      }",
-      "      pTree.xz = rot2(pTree.xz * mix(1.42, 1.0, appear), (1.0 - appear) * 1.9);",
-      "      pTree.y -= (1.0 - appear) * 0.35;",
-      "      introFade = appear;",
-      "      introScale = mix(0.35, 1.0, appear);",
-      "      introLead = sin(appear * 3.14159265) * 1.35 * (1.0 - smoothstep(0.76, 0.92, u_intro));",
+      "      if(band){",
+      "        float loose=1.-smoothstep(.0,.122,behind);",
+      "        float across=position.y-(.88+8.62*route);",
+      "        float spread=fract(aPhase*16.42)-.5;",
+      "        float taper=1.-route;",
+      "        pTree.xz*=1.+loose*(.085+.067*spread);",
+      "        pTree.y+=loose*(.26*taper-.61*across+.13*spread);",
+      "        float trail=exp(-abs(behind-.026)*22.)*(1.-smoothstep(.72,.945,route));",
+      "        introFade=appear;",
+      "        introScale=mix(.59,1.,appear)*(1.+.23*trail*seed);",
+      "        introLead=trail*(.29+1.55*smoothstep(.68,1.,seed));",
+      "      }else{",
+      "        pTree.xz=rot2(pTree.xz*mix(.84,1.,appear),-.35*(1.-appear));",
+      "        pTree.y-=.23*(1.-appear);",
+      "        introScale=mix(.48,1.,appear);",
+      "        introFade=appear*mix(.48,1.,smoothstep(.66,.91,u_intro));",
+      "      }",
       "    }",
       "  }",
       "",
@@ -242,17 +283,15 @@
       "",
       "  // 4b. 丝带粒子同步流光脉冲",
       "  if ((kind == 1 || kind == 2) && u_intro > 0.85 && morph < 0.85) {",
-      "    float hNorm = clamp((pTree.y - 0.55) / 9.2, 0.0, 1.0);",
-      "    float c1 = fract(u_time * 0.155);",
-      "    float c2 = fract(u_time * 0.155 + 0.5);",
-      "    float d1 = hNorm - c1;",
-      "    if (d1 > 0.5) d1 -= 1.0; else if (d1 < -0.5) d1 += 1.0;",
-      "    float d2 = hNorm - c2;",
-      "    if (d2 > 0.5) d2 -= 1.0; else if (d2 < -0.5) d2 += 1.0;",
-      "    float w1 = exp(-pow(d1 * (d1 > 0.0 ? 28.0 : 10.5), 2.0));",
-      "    float w2 = exp(-pow(d2 * (d2 > 0.0 ? 28.0 : 10.5), 2.0)) * 0.65;",
-      "    float cometBoost = (w1 + w2) * smoothstep(0.85, 1.0, u_intro) * (1.0 - smoothstep(0.15, 0.85, morph));",
-      "    v_rippleBoost += cometBoost * (kind == 2 ? 0.92 : 0.52);",
+      "    float h = (position.y-.88)/8.62;",
+      "    float f = (atan(position.z,position.x+.000001)-.35)/6.2831853;",
+      "    float path = (floor(h*4.85-f+.5)+f)/4.85;",
+      "    float gap = u_flow.x-path;",
+      "    float head = exp(-pow(abs(gap)/(gap<0. ? .013:.025),2.));",
+      "    float wake = smoothstep(.0,.02,gap)*exp(-max(gap,0.)*17.);",
+      "    float fleck = smoothstep(.64,1.,fract(aPhase*8.76))*pow(.5+.5*sin(u_time*9.+aPhase*47.),3.);",
+      "    float energy = (head*(kind==2 ? 1.45:.86) + wake*(.21+1.7*fleck));",
+      "    v_rippleBoost += energy*u_flow.y*(1.-smoothstep(.0,.53,morph));",
       "  }",
       "",
       "  vec4 mvPos = modelViewMatrix * vec4(p, 1.0);",
@@ -277,6 +316,36 @@
       "  gl_PointSize = clamp(sz, 1.5, min(maxSize, u_maxPoint));   // [移植改动 A]",
       "",
       "  vec3 col = resolveRoleColor(aColorSpec.x, aColorSpec.z, p.y) * aColorSpec.y * introFade;",
+      "  // 散开只改变位置，只有聚成文字的粒子才逐渐让出主题色。",
+      "  float particleIce = u_ice * (1.0 - textAmount);",
+      "  if (particleIce > 0.0) {",
+      "    if (!treeBody) {",
+      "      float seed = fract(aPhase * 13.73);",
+      "      float stripe = seed - .5;",
+      "      if (floorBody || kind == 10) {",
+      "        float radius = length(position.xz);",
+      "        float angle = atan(position.z,position.x+0.00001);",
+      "        stripe = cos(2.0*(angle - radius*.33)) + 1.35*(seed-.5);",
+      "      }",
+      "      vec3 sparkle = stripe > -.035 ? u_iceBlue : u_blush;",
+      "      if (fract(aPhase*71.93)<.13) sparkle = vec3(3.15,3.08,3.10)*(1.+.38*pow(.5+.5*sin(u_time*1.8+aPhase*7.),6.));",
+      "      col = mix(col, sparkle * aColorSpec.y * introFade * (floorBody ? .76 : .84), particleIce);",
+      "    }",
+      "    if (treeBody) {",
+      "      float across = sin((position.y-.88)*3.5352+.35-atan(position.z,position.x+0.00001));",
+      "      vec3 pearl = across > .02 ? u_blush : u_iceBlue;",
+      "      if (u_mobile) {",
+      "        float luma = dot(pearl, vec3(.299, .587, .114));",
+      "        pearl = mix(vec3(luma), pearl, 1.08);",
+      "      }",
+      "      float accent = fract(aPhase*21.52);",
+      "      if (accent < .03) {",
+      "        float gleam = pow(.5+.5*sin(u_time*(1.65+.56*fract(aPhase*15.))+aPhase*11.),8.);",
+      "        pearl = vec3(3.78,2.53,1.19)*(.92+1.45*gleam);",
+      "      } else if (accent < .16) pearl = vec3(3.15,3.04,3.06);",
+      "      col = mix(col, pearl * aColorSpec.y * introFade, particleIce);",
+      "    }",
+      "  }",
       "  if (kind == 0 || kind == 6 || kind == 7 || kind == 13 || kind == 14) col *= u_floorGain;   // [移植改动 D]",
       "",
       "  // 利用 modelViewMatrix 第 2 列 + 第 4 列直接求轴心 clip.w，避免额外矩阵乘法",
@@ -297,6 +366,8 @@
       "    vec3 atmoTint = vec3(luma) * 0.82 + u_skyAtmo * 14.0;",
       "    col = mix(col, atmoTint, depthNorm * 0.22) * depthAtten;",
       "  }",
+      "  // 手机端仅降低树身的亮度补偿，散入照片星云时恢复原亮度。",
+      "  if (u_mobile && treeBody) col *= mix(.80, 1., smoothstep(0., .35, morph));",
       "",
       "  // 保留树脚内六圈光纹，外盘和画面底缘的星尘柔和渐暗。",
       "  if (kind == 0 || kind == 13 || kind == 14 || kind == 7 || (kind == 10 && position.y < 0.4)) {",
@@ -322,6 +393,12 @@
       "    // [v2.15] 点径必须跟 u_textScale 同比例：位置放大 k 倍而点径不变，覆盖密度按 k^2 掉，",
       "    // 笔画散成点阵（\"第三页字糊\"的根因）；同比例缩放后就是 scale=1 那版的等比放大，观感一致",
       "    gl_PointSize = mix(gl_PointSize, min(tSize, u_maxPoint), textAmount);",
+      "  }",
+      "  if (kind == 4 || kind == 5) {",
+      "    float diameter = min(u_maxPoint, sqrt(gl_PointSize * gl_PointSize + 5.0));",
+      "    float ratio = gl_PointSize / diameter;",
+      "    col *= ratio * ratio;",
+      "    gl_PointSize = diameter;",
       "  }",
       "  v_color = col;",
       "  v_phase = aPhase;",
@@ -372,11 +449,7 @@
       "    pulse = 0.70 + 0.30 * pow(0.5 + 0.5 * sin(u_time * 2.3 + v_phase * 6.8), 3.0);",
       "    gain = 1.05;",
       "  } else if (v_kind == 5) {",
-      "    float a = v_phase * 1.9;",
-      "    vec2 q = mat2(cos(a), -sin(a), sin(a), cos(a)) * p;",
-      "    float diamond = 1.0 - smoothstep(0.32, 0.63, abs(q.x) + 0.80 * abs(q.y));",
-      "    float shape = fract(v_phase * 3.34) > 0.82 ? diamond : exp(-rr * 9.0);",
-      "    glow = 0.60 * exp(-rr * 10.0) + 0.18 * shape;",
+      "    glow = (0.75 * exp(-rr * 10.0) + 0.044 * exp(-rr * 3.4)) * (1. - smoothstep(.56,1.,rr));",
       "    gain = 0.58;",
       "  } else if (v_kind == 7 || v_kind == 10) {",
       "    float sharp = (v_kind == 10) ? 30.0 : 24.0;",
@@ -443,7 +516,7 @@
       "  float morph = smoothstep(0.0, 1.0, u_scatter);",
       "  vec3 p = mix(position, vec3(0.0, 5.1, 0.0), morph);",
       "",
-      "  float starP = smoothstep(0.70, 0.92, u_intro) * u_countdownVisibility;",
+      "  float starP = smoothstep(0.75, 0.965, u_intro) * u_countdownVisibility;",
       "  v_flash = starP;",
       "  if (starP <= 0.001) {",
       "    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);",
@@ -466,6 +539,7 @@
       "uniform float u_time;",
       "uniform vec3 u_starBody;",
       "uniform vec3 u_starCore;",
+      "uniform float u_opacity;",
       "uniform bool u_depthOnly;",
       "",
       "in float v_flash;",
@@ -506,7 +580,7 @@
       "  if (v_flash <= 0.001) discard;",
       "  vec2 pointCoord = gl_PointCoord * 2.0 - 1.0;",
       "  vec2 p = vec2(pointCoord.x, -pointCoord.y) * 2.15;",
-      "  float sd = star5_sdf(p) - 0.006;",
+      "  float sd = star5_sdf(p) - .006;",
       "  if (u_depthOnly) {",
       "    if (sd > 0.0) discard;",
       "    fragColor = vec4(0.0);",
@@ -515,7 +589,7 @@
       "  float aa = max(fwidth(sd), 0.006);",
       "  float coverage = 1.0 - smoothstep(-aa, aa, sd);",
       "  float center = exp(-dot(p, p) * 6.0);",
-      "  vec3 body = mix(u_starBody, u_starCore, center) * coverage * 0.22;   // [移植改动 G]",
+      "  vec3 body = mix(u_starBody, u_starCore, center) * coverage * .22;   // [移植改动 G]",
       "",
       "  float r = length(p);",
       "  float ang = atan(p.y, p.x);",
@@ -531,7 +605,7 @@
       "  glow += (u_starCore * 0.14 + u_starBody * 0.22) * flare;",
       "  glow *= edgeFade;",
       "  float pulse = (0.96 + 0.04 * sin(u_time * 1.7)) * v_flash;",
-      "  fragColor = vec4((body + glow) * pulse, 1.0);",
+      "  fragColor = vec4((body + glow) * pulse * u_opacity, 1.0);",
       "}",
       ""
     ].join("\n"),
@@ -552,7 +626,6 @@
       "",
       "uniform float u_scatter;",
       "uniform float u_maxPoint;",
-      "out vec2 v_lightDir;",
       "out float v_warmth;",
       "out float v_defocus;",
       "out float v_rot;",
@@ -561,33 +634,33 @@
       "",
       "void main() {",
       "  vec3 p = position;",
-      "  float drift = u_time * 0.24 + sin(u_time * 0.19) * 0.7;",
-      "  p.y = mod(position.y - u_time * aSpeed + 30.0, 24.0) - 2.5;",
-      "  p.x = mod(position.x + drift * (0.6 + aSpeed * 0.3) + sin(u_time * 0.48 + aPhase) * 1.15 + 14.0, 28.0) - 14.0;",
-      "  p.z = position.z + cos(u_time * 0.36 + aPhase * 0.7) * 0.85;",
-      "",
+      "  float f=fract(aPhase*13.259);",
+      "  float wind=.19*u_time+.74*sin(.62*u_time+position.z*.115)+.23*sin(1.2*u_time+position.z*.17);",
+      "  float orbit=aPhase+u_time*(.93+f*.98)+.27*sin(.85*u_time+aPhase);",
+      "  float sway=.12+.38*f;",
+      "  p.y=mod(position.y-u_time*aSpeed+.21*cos(orbit)+.11*sin(.78*u_time+aPhase)+30.,24.)-2.5;",
+      "  p.x=mod(position.x+wind+sway*sin(orbit)+14.,28.)-14.;",
+      "  p.z=position.z+.46*cos(orbit*.83)+.29*sin(.55*u_time+position.x*.2);",
       "  vec4 clip = projectionMatrix * modelViewMatrix * vec4(p, 1.0);",
       "  gl_Position = clip;",
       "",
-      "  // 树冠近似为锥面，用相机空间的方向照亮面向树的一侧。",
+      "  // 靠近树冠时，让雪粒多带一点树身的颜色。",
       "  float treeY = clamp(p.y, 0.88, 9.5);",
       "  float radius = 3.72 * (1.0 - (treeY - 0.88) / (9.5 - 0.88));",
       "  float gap = length(vec2(max(length(p.xz) - radius, 0.0), p.y - treeY));",
       "  v_warmth = (1.0 - smoothstep(0.5, 7.0, gap)) * (1.0 - u_scatter)",
       "    * smoothstep(0.4, 0.86, u_intro);",
-      "  vec3 toTree = mat3(modelViewMatrix) * (vec3(0.0, treeY, 0.0) - p);",
-      "  v_lightDir = toTree.xy / max(length(toTree.xy), 0.5);",
-      "  v_defocus = 1.0 - smoothstep(8.0, 13.0, clip.w);",
+      "  v_defocus = 1.0 - smoothstep(10.5, 21., clip.w);",
       "",
       "  float wrapFade = smoothstep(-2.3, 0.4, p.y)",
       "    * (1.0 - smoothstep(18.5, 21.3, p.y))",
       "    * smoothstep(3.5, 7.5, clip.w);",
       "  float introFade = smoothstep(0.18, 0.55, u_intro);",
       "  v_alpha = wrapFade * introFade * (1.0 - smoothstep(12.5, 14.0, abs(p.x)));",
-      "  v_rot = aPhase + u_time * aSpin;",
+      "  v_rot = aPhase + u_time * aSpin + .42*sin(orbit);",
       "  v_phase = aPhase;",
       "",
-      "  gl_PointSize = min(clamp(aSize / max(clip.w, 0.1), 0.016, 0.078) * u_pixelScale, u_maxPoint);   // [移植改动 A]",
+      "  gl_PointSize = min(clamp(aSize*(1.+.22*v_defocus) / max(clip.w, 0.1), 0.006, 0.067) * u_pixelScale, u_maxPoint);   // [移植改动 A]",
       "}",
       ""
     ].join("\n"),
@@ -596,9 +669,9 @@
       "precision highp float;",
       "precision highp int;",
       "uniform float u_time;",
-      "uniform vec3 u_tint;",
+      "uniform float u_ice;",
+      "uniform vec3 u_iceBlue, u_blush;",
       "",
-      "in vec2 v_lightDir;",
       "in float v_warmth;",
       "in float v_defocus;",
       "in float v_rot;",
@@ -606,61 +679,27 @@
       "in float v_phase;",
       "out vec4 fragColor;",
       "",
-      "float sdSeg(vec2 p, vec2 a, vec2 b) {",
-      "  vec2 pa = p - a;",
-      "  vec2 ba = b - a;",
-      "  float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);",
-      "  return length(pa - ba * h);",
-      "}",
-      "",
-      "float snowflakeCrystal(vec2 q) {",
-      "  float r = length(q);",
-      "  float a = atan(q.y, q.x);",
-      "  const float SECTOR = 1.04719755;",
-      "  a = abs(mod(a + 0.5 * SECTOR, SECTOR) - 0.5 * SECTOR);",
-      "  vec2 w = r * vec2(cos(a), sin(a));",
-      "",
-      "  // 同一片雪花的六条主轴共享分枝比例，枝梢逐渐收细。",
-      "  float growth = 0.5 + 0.5 * cos(v_phase * 3.0);",
-      "  vec2 branch = vec2(0.5, 0.8660254);",
-      "  vec2 base = vec2(0.34 + 0.06 * growth, 0.0);",
-      "  vec2 fork = base + branch * (0.14 + 0.035 * growth);",
-      "  float d = sdSeg(w, vec2(0.0), vec2(0.87, 0.0)) - mix(0.045, 0.016, r);",
-      "  d = min(d, sdSeg(w, vec2(0.17, 0.0), vec2(0.1275, 0.0736)) - 0.019);",
-      "  d = min(d, sdSeg(w, base, base + branch * (0.23 + 0.07 * growth)) - 0.024);",
-      "  d = min(d, sdSeg(w, fork, fork + vec2(0.10, 0.0)) - 0.013);",
-      "  d = min(d, sdSeg(w, vec2(0.58, 0.0), vec2(0.58, 0.0) + branch * (0.23 - 0.06 * growth)) - 0.021);",
-      "  d = min(d, sdSeg(w, vec2(0.73, 0.0), vec2(0.79, 0.104)) - 0.016);",
-      "  return d;",
-      "}",
-      "",
-      "void main() {",
-      "  if (v_alpha <= 0.005) discard;",
-      "  vec2 uv = gl_PointCoord * 2.0 - 1.0;",
-      "  float r = length(uv);",
-      "  if (r > 1.0) discard;",
-      "",
-      "  float c = cos(v_rot);",
-      "  float s = sin(v_rot);",
-      "  // 冰晶随风轻轻倾斜，反光沿晶面移动。",
-      "  float tilt = sin(v_phase + u_time * (0.58 + 0.15 * cos(v_phase)));",
-      "  vec2 q = mat2(c, -s, s, c) * uv;",
-      "  q.x /= 1.0 - 0.29 * tilt * tilt;",
-      "",
-      "  float d = snowflakeCrystal(q);",
-      "  float aa = 0.65 * length(dFdx(q)) + 0.054 * v_defocus;",
-      "  float crystal = 1.0 - smoothstep(-aa, aa, d);",
-      "  float glint = 1.0 - smoothstep(0.0, 0.30, abs(dot(uv, vec2(0.8, -0.6)) - tilt));",
-      "  float halo = exp(-max(d, 0.0) * 21.0) * 0.12;",
-      "  float mask = 1.0 - smoothstep(0.90, 1.0, r);",
-      "  vec3 frost = mix(vec3(0.82, 0.93, 1.0), u_tint, 0.12);",
-      "  float facing = dot(vec2(uv.x, -uv.y), v_lightDir);",
-      "  float warm = v_warmth * smoothstep(-0.48, 0.52, facing);",
-      "  vec3 ice = mix(frost, vec3(1.0, 0.78, 0.43), warm);",
-      "  vec3 light = ice * (crystal * (0.55 + 0.30 * warm) + halo) + vec3(0.30 * crystal * glint);",
-      "  fragColor = vec4(light * mask * v_alpha * (1.0 - 0.24 * v_defocus), 1.0);",
-      "}",
-      ""
+      "void main(){",
+      " vec2 uv=gl_PointCoord*2.-1.;",
+      " float r=length(uv);",
+      " if(r>1.||v_alpha<.001)discard;",
+      " float t=u_time;",
+      " float seed=fract(7.13*v_phase);",
+      " vec3 tint=mix(u_iceBlue/2.85,u_blush/2.85,smoothstep(.37,.62,seed));",
+      " tint=mix(mix(vec3(1.,.74,.53),vec3(1.,.84,.95),seed),tint,u_ice);",
+      " float rot=v_rot;",
+      " vec2 q=mat2(cos(rot),-sin(rot),sin(rot),cos(rot))*uv;",
+      " float tilt=.5+.5*sin(v_phase*3.+t*(1.42+.6*seed));",
+      " float blur=v_defocus;",
+      " q.y*=1.+(.09+.35*tilt)*(1.-blur);",
+      " float dist=dot(q,q);",
+      " float core=exp(-dist*mix(16.,6.,blur));",
+      " float mist=exp(-dist*4.8);",
+      " float shine=.82+.13*tilt+.05*sin(v_phase+t*.78);",
+      " vec3 snow=mix(vec3(.96,.98,1.),tint,.24+.29*v_warmth+.13*blur);",
+      " vec3 col=snow*(core*(.79-.66*blur)+mist*.12)*shine;",
+      " fragColor=vec4(col*v_alpha*(1.-smoothstep(.82,1.,r)),1.);",
+      "}"
     ].join("\n"),
     RIB_VS:  [
       "#version 300 es",
@@ -673,6 +712,7 @@
       "in float aEdge;",
       "in float aProgress;",
       "",
+      "out float v_track;",
       "out float v_edge;",
       "out float v_progress;",
       "out float v_facing;",
@@ -690,6 +730,7 @@
       "",
       "  vec4 axisClip = projectionMatrix * vec4(modelViewMatrix[3].xyz + modelViewMatrix[1].xyz * p.y, 1.0);",
       "  v_facing = clamp((axisClip.w - clip.w) / max(length(p.xz), 0.05), -1.0, 1.0);",
+      "  v_track = gl_VertexID < 1800 ? 1. : 0.;",
       "  v_edge = aEdge;",
       "  v_progress = aProgress;",
       "}",
@@ -702,6 +743,8 @@
       "uniform float u_time;",
       "uniform float u_scatter;",
       "uniform float u_intro;",
+      "uniform vec3 u_flow;",
+      "in float v_track;",
       "uniform vec3 u_ribbonColor;",
       "",
       "in float v_edge;",
@@ -725,18 +768,10 @@
       "",
       "  float leadGlow = exp(-pow((v_progress - ribbonFront) * 18.0, 2.0)) * (1.0 - smoothstep(0.74, 0.86, u_intro));",
       "",
-      "  float c1 = fract(u_time * 0.155);",
-      "  float c2 = fract(u_time * 0.155 + 0.5);",
-      "  float d1 = v_progress - c1;",
-      "  if (d1 > 0.5) d1 -= 1.0; else if (d1 < -0.5) d1 += 1.0;",
-      "  float comet1 = exp(-pow(d1 * (d1 > 0.0 ? 34.0 : 11.5), 2.0));",
-      "",
-      "  float d2 = v_progress - c2;",
-      "  if (d2 > 0.5) d2 -= 1.0; else if (d2 < -0.5) d2 += 1.0;",
-      "  float comet2 = exp(-pow(d2 * (d2 > 0.0 ? 34.0 : 11.5), 2.0)) * 0.72;",
-      "",
-      "  float comet = (comet1 + comet2) * smoothstep(0.85, 1.0, u_intro) * fadeScatter * envelope;",
-      "",
+      "  float gap = u_flow.x-v_progress;",
+      "  float tail = smoothstep(0.,.02,gap)*exp(-max(gap,0.)*16.);",
+      "  float core = exp(-pow(abs(gap)/(gap<0. ? .010:.021),2.));",
+      "  float comet = (2.7*core+.95*tail)*v_track*u_flow.y*fadeScatter*envelope;",
       "  float intensity = 0.048 * center * shimmer * envelope * fadeScatter * reveal;",
       "  vec3 col = u_ribbonColor * depth * intensity",
       "           + u_ribbonColor * leadGlow * center * 0.18",
@@ -846,12 +881,16 @@ void main(){
   const STARPART_VS = `#version 300 es
 precision highp float;
 uniform mat4 projectionMatrix, modelViewMatrix;
+uniform vec3 u_flow;
 uniform float u_time, u_pixelScale, u_intro, u_scatter, u_shakeAge;
 uniform vec3 u_crown, u_camR, u_camU, u_starBody, u_starCore;
-in vec2 aStar; in float aPhase; in float aSize;
+uniform float u_progress;
+uniform vec3 u_iceBlue, u_blush;
+uniform int u_echo;
+in vec2 aStar; in vec3 aHeart; in float aPhase; in float aSize;
 out vec3 v_color; out float v_life;
 void main(){
-  float starP = smoothstep(0.70, 0.92, u_intro);
+  float starP = smoothstep(0.75, 0.965, u_intro);
   if (starP <= 0.001) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0;
     v_color = vec3(0.0); v_life = 0.0; return;
@@ -867,18 +906,79 @@ void main(){
   if (u_shakeAge >= 0.0) vib = 0.10 * exp(-u_shakeAge * 2.2) + 0.006;
   float fx = sin(u_time * 23.0 + aPhase * 6.28318) + 0.55 * sin(u_time * 37.0 + aPhase * 12.566);
   float fy = cos(u_time * 19.0 + aPhase * 6.28318) + 0.55 * cos(u_time * 31.0 + aPhase * 9.4248);
-  vec2 sp = aStar * (1.02 * pop) + vec2(fx, fy) * vib * conv;
-  vec4 clip = projectionMatrix * modelViewMatrix * vec4(c + u_camR * sp.x + u_camU * sp.y, 1.0);
+  // 星尘重聚：起点、弧线和终点都由同一个进度决定，反向拖动能原路返回。
+  float p = u_progress;
+  float seed = fract(aPhase * 37.13), k = fract(aPhase * 5.98);
+  float pink = smoothstep(.01, .32, aHeart.z + .075 * (aPhase - .5));
+  float center = 1. - smoothstep(.04, .65, length(aHeart.xy - vec2(0., .31)));
+  float outP = smoothstep(.10 + .115 * seed, .44 + .09 * k, p);
+  float inP = smoothstep(.38 + .11 * seed + .12 * pink, .78 + .12 * pink + .025 * k, p);
+  float freeP = outP * (1. - inP);
+  float angle = aPhase * 6.283185;
+  float radiusSeed = fract(sin((float(gl_VertexID) + 5.) * 17.137) * 43758.5453);
+  float turn = angle + 1.45 * p + .23 * sin(5. * p + angle);
+  vec2 cloud = vec2(cos(turn), sin(turn)) * (.17 + 1.22 * sqrt(radiusSeed));
+  cloud.y = cloud.y * .83 + .20;
+  vec2 star = aStar * (1. - .17 * smoothstep(0., .16, p));
+  vec2 pos = mix(mix(star, cloud, outP), aHeart.xy * .80, inP);
+  pos += vec2(-sin(angle), cos(angle)) * .31 * sin(3.14159265 * inP) * (seed - .5);
+  float depth = freeP * (radiusSeed - .5) * 1.5;
+
+  float tint = smoothstep(.22 + .21 * seed, .62 + .12 * seed, p);
+  float glint = smoothstep(.86, 1., seed) * pow(.5 + .5 * sin(u_time * 2.4 + aPhase * 61.), 8.);
+  vec3 gold = mix(u_starBody, u_starCore, .72 * (1. - smoothstep(0., .55, length(aStar))));
+  vec3 blush = mix(u_iceBlue * 1.46, u_blush * (1.26 + 1.55 * center), pink) * (1. + .8 * glint);
+  float diameter = mix(.146, .124 + .048 * center, pink) * (.76 + .45 * seed + .48 * glint);
+  float alpha = 1. + .75 * freeP * pow(.5 + .5 * cos(21. * p + angle), 4.);
+
+  float age = u_flow.z;
+  float iceShape = smoothstep(.76,1.,p);
+  float goldShape = 1.-smoothstep(.0,.24,p);
+  float rise=age-.26-.24*pos.y;
+  float boost=(iceShape+goldShape)*.92*exp(-rise*rise*48.);
+  float sparkleSize=1.+.26*boost;
+  if(u_echo==1){
+    float tail = float(gl_InstanceID);
+    float lag=.19+.31*seed+.042*tail;
+    vec2 dir;
+    if(iceShape>.01){
+      pos=.8*aHeart.xy;
+      lag+=.18*pos.y;
+      dir=normalize(pos-vec2(0.,.14)+.001);
+      dir=normalize(dir+vec2(.39*sign(dir.x),.27)+vec2(sin(angle),cos(angle))*.22);
+      blush=mix(u_iceBlue,u_blush,smoothstep(.35,.76,k))*1.65;
+    }else{
+      pos=aStar;
+      float r=length(pos);
+      float az=atan(pos.y+.00001,pos.x)+(k-.5)*1.25;
+      dir=vec2(cos(az),sin(az));
+      lag+=.15*r-.09;
+      gold=mix(u_starBody,u_starCore,.26+.5*k);
+    }
+    float f=clamp((age-lag)/(1.08+.74*aPhase),0.,1.);
+    float fly=f*(2.-f);
+    float reach=mix(.90,1.,iceShape);
+    pos+=dir*reach*fly*(.45+1.18*radiusSeed);
+    pos.y+=reach*(.43*fly-.82*f*f);
+    depth=(seed-.5)*fly*1.3*reach;
+    alpha=(iceShape+goldShape)*smoothstep(0.,.09,f)*(1.-smoothstep(.24,1.,f))*exp(-tail*.98);
+    sparkleSize=(.72+.85*seed)*(1.-.43*f)*(1.-.2*tail);
+    boost=0.;
+  }
+  vec2 sp = pos * (1.02 * pop) + vec2(fx, fy) * vib * conv * mix(1., .45, tint);
+  vec3 offset = u_camR * sp.x + u_camU * sp.y + cross(u_camR, u_camU) * depth * pop;
+  vec4 clip = projectionMatrix * modelViewMatrix * vec4(c + offset, 1.);
   gl_Position = clip;
-  gl_PointSize = clamp(aSize * u_pixelScale * pop / max(clip.w, 0.1), 1.5, 42.0);
-  float core = 1.0 - smoothstep(0.0, 0.55, length(aStar));
-  v_color = mix(u_starBody, u_starCore, core * 0.72);
-  v_life = starP * (0.82 + 0.18 * sin(u_time * (1.3 + fract(aPhase * 7.0)) + aPhase * 20.0)) * conv;
+  float size = (u_echo==1 ? mix(.085,.135,tint) : mix(aSize,diameter,tint)*(1.+.10*freeP))*sparkleSize;
+  gl_PointSize = clamp(size * u_pixelScale * pop / max(clip.w, .1), mix(1.5, 2., tint), 42.);
+  v_color = mix(gold, blush, tint)*(1.+boost);
+  v_life = alpha * starP * (.82 + .18 * sin(u_time * (1.3 + fract(aPhase * 7.)) + aPhase * 20.)) * conv;
 }`;
 
   const STARPART_FS = `#version 300 es
 precision highp float;
 in vec3 v_color; in float v_life;
+uniform float u_progress;
 out vec4 fragColor;
 void main(){
   if (v_life <= 0.001) discard;
@@ -886,6 +986,7 @@ void main(){
   float rr = dot(p, p);
   if (rr > 1.0) discard;
   float glow = 0.95 * exp(-rr * 9.0) + 0.06 * exp(-rr * 2.6);
+  glow = mix(glow, exp(-rr * 25.) + .095 * exp(-rr * 3.8), smoothstep(.1, .9, u_progress));
   fragColor = vec4(v_color * glow * v_life, 1.0);
 }`;
 
@@ -933,6 +1034,27 @@ void main(){
     ribbonColor: [2.75, 2.18, 2.52],
     sparkColors: [[3.8, 2.8, 1.4], [3.6, 2.1, 2.9], [4.2, 3.9, 3.5]]   // 树顶星爆发火花（themes.js:29-33）
   };
+
+  const ICE_BLUE = [1.35, 2.30, 2.85];
+  const BLUSH = [2.85, 1.98, 2.23];
+  const ICE_CORE = [6.8, 8.6, 9.5];
+  const ICE_SPARKS = [ICE_BLUE, BLUSH, [3.15, 3.04, 3.06]];
+  function iceColor(warm, cool, mix) {
+    if (mix === 0) return warm;
+    if (mix === 1) return cool;
+    return warm.map((v,i) => v + (cool[i]-v)*mix);
+  }
+  // One clock drives the palette, particle positions and the glowing silhouette.
+  const THEME_HOLD = 4.6, THEME_FADE = 4;
+  const SWIPE_THRESHOLD = 12; // CSS 像素，忽略轻触时的手指抖动
+  const SWIPE_SECONDS = 1.5;
+  const PHOTO_TIMEOUT_MS = 12000;
+  const HALF_CYCLE = THEME_HOLD + THEME_FADE;
+  function iceBlend(seconds) {
+    const phase = seconds % (2 * HALF_CYCLE);
+    const t = smooth(((phase % HALF_CYCLE) - THEME_HOLD) / THEME_FADE);
+    return phase < HALF_CYCLE ? 1 - t : t;
+  }
 
   /* ===== 画质档（照搬参考项目 QUALITY_PRESETS，数值按我们的页面重新标定） ===== */
   const QUALITY = {
@@ -1300,6 +1422,7 @@ void main(){
     });
     const total = segs.reduce((s, e) => s + e[2], 0);
     const star = new Float32Array(count * 2), phase = new Float32Array(count), size = new Float32Array(count);
+    const heart = new Float32Array(count * 3);
     const outlineN = Math.round(count * 0.62);
     for (let i = 0; i < count; i++) {
       let x = 0, y = 0, s;
@@ -1324,22 +1447,70 @@ void main(){
       phase[i] = rng.rand();
       size[i] = s;
     }
-    return { star, phase, size, count };
+    const heartRim = Math.round(count * .30);
+    // Sample by arc length to avoid bunching at the notch and pointed tip.
+    const curve = [], steps = 256;
+    let length = 0;
+    for (let i = 0; i <= steps; i++) {
+      const t = TAU*i/steps, c = Math.cos(t);
+      const x = Math.sin(t)**3;
+      const y = .32 + .06*(4 + 19*c - 2*c*c - 8*c**3 - 8*c**4);
+      if (i) length += Math.hypot(x-curve[i-1].x, y-curve[i-1].y);
+      curve.push({ x, y, length });
+    }
+    for (let i = 0, k = 1; i < heartRim; i++) {
+      const d = length*i/heartRim;
+      while (curve[k].length < d) k++;
+      const a = curve[k-1], b = curve[k], u = (d-a.length)/(b.length-a.length);
+      heart[3*i] = a.x + (b.x-a.x)*u + rng.normal(0,.029);
+      heart[3*i+1] = a.y + (b.y-a.y)*u + rng.normal(0,.029);
+    }
+    for (let i = heartRim; i < count; i++) {
+      // Pick the least crowded of a few random interior points once at startup.
+      let best = -1;
+      for (let trial = 0; trial < 5; trial++) {
+        const x = rng.between(-.99,.99);
+        const c = Math.sqrt(1 - Math.abs(x)**(2/3));
+        const mid = .32 + .06*(4 - 2*c*c - 8*c**4), h = .06*c*(19 - 8*c*c);
+        const px = x, py = mid + rng.between(-h,h);
+        let nearest = Infinity;
+        for (let j = 0; j < i; j++) {
+          const dx = px - heart[3*j], dy = py - heart[3*j+1];
+          nearest = Math.min(nearest, dx*dx + dy*dy);
+          if (nearest <= best) break;
+        }
+        if (nearest > best) {
+          best = nearest;
+          heart[3*i] = px;
+          heart[3*i+1] = py;
+        }
+      }
+    }
+    // Store distance to the actual contour once, including the cleft and tip.
+    for (let i = 0; i < count; i++) {
+      let d2 = Infinity;
+      for (const p of curve) {
+        const dx = heart[3*i] - p.x, dy = heart[3*i+1] - p.y;
+        d2 = Math.min(d2, dx*dx + dy*dy);
+      }
+      heart[3*i+2] = Math.sqrt(d2);
+    }
+    return { star, heart, phase, size, count };
   }
 
-  /* ---------- 六瓣大冰晶雪花（19 片，参考项目同款种子） ---------- */
+  /* ---------- 轻柔细雪 ---------- */
   function buildBigSnow() {
     const rng = new RNG(992026);
-    const N = 19;
+    const N = 236;
     const position = new Float32Array(N * 3), size = new Float32Array(N),
       phase = new Float32Array(N), speed = new Float32Array(N), spin = new Float32Array(N);
     for (let i = 0; i < N; i++) {
       position[i * 3] = rng.between(-13.5, 13.5);
       position[i * 3 + 1] = rng.between(-2.0, 21.5);
       position[i * 3 + 2] = rng.between(-7.0, 10.5);
-      size[i] = rng.between(0.76, 1.40);
+      size[i] = rng.between(.19,.59);
       phase[i] = rng.between(0, TAU);
-      speed[i] = rng.between(0.52, 0.98);
+      speed[i] = rng.between(.77,1.64);
       spin[i] = (rng.rand() < 0.5 ? -1 : 1) * rng.between(0.16, 0.40);
     }
     return { position, size, phase, speed, spin };
@@ -1404,6 +1575,7 @@ void main(){
     'uniform vec2 u_round;     // 圆角半径，uv 单位、两轴各给一个（不然长宽比会把它拉歪）',
     'uniform float u_alpha;',
     'uniform float u_exposure;',
+    'uniform float u_focus;',
     'out vec4 fragColor;',
     'void main() {',
     '  vec2 uv = v_uv * u_uv.xy + u_uv.zw;',
@@ -1411,11 +1583,13 @@ void main(){
     '  float d = length(max(abs(v_uv - 0.5) - hs, 0.0)) - min(u_round.x, u_round.y);',
     '  float a = 1.0 - smoothstep(0.0, 0.012, d);',
     '  if (a <= 0.004) discard;',
-    '  vec3 c = texture(u_tex, uv).rgb * u_exposure;',
+    '  vec4 photo = texture(u_tex, uv);',
+    '  vec3 c = photo.rgb * u_exposure;',
     '  /* 边缘一圈极细暖金：照片要像星河里的一片亮片，不是贴上去的白方块（§6.0）*/',
     '  float ring = 1.0 - smoothstep(0.0, 0.009, abs(d + 0.002));',
-    '  c += vec3(1.0, 0.86, 0.62) * ring * 0.22;',
-    '  fragColor = vec4(c, a * u_alpha);',
+    '  c += vec3(1.0, 0.86, 0.62) * ring * 0.22 * (1.0 - u_focus);',
+    '  /* 透明 PNG 在星海里也按图片自身的 alpha 混合，透明区不再被画成黑底；放大那张不画暖金描边 */',
+    '  fragColor = vec4(c, a * u_alpha * photo.a);',
     '}'
   ].join('\n');
 
@@ -1430,6 +1604,8 @@ void main(){
     constructor(canvas, opts = {}) {
       this.canvas = canvas;
       this.quality = opts.quality || 'medium';
+      this.renderScale = 1;
+      this.slowWindows = this.fastWindows = 0;
       this.mobile = !!opts.mobile;
       /* [v2.7] 默认视角对齐参考项目（Experience.js:134-140）：开场从
          yaw=-π*0.85 / pitch=0.20 / distance=基准×1.22 一路滑到 yaw=-π/2 / pitch=0.36 / distance=基准；
@@ -1451,6 +1627,7 @@ void main(){
       this.autoSpin = opts.autoSpin === false ? 0
         : (typeof opts.autoSpin === 'number' ? opts.autoSpin : ORBIT.spin);
       this.intro = 0;
+      this._resetTheme();
       /* [开场] 相机专用偏航：只加在取景上，不进 yaw/targetYaw。
          开场转完归零，树的终态机位（§6.2 定标）与拖拽/自转那套阻尼都不受影响。 */
       this.introYaw = 0;
@@ -1481,15 +1658,12 @@ void main(){
          所以照片改成"按需流送"：只有当前屏幕内的（加上正在放大的那一张）才下载 + 上传纹理，
          离开屏幕 75 帧以上就释放。一屏本来就只看得见十来张，效果一样，内存封顶。 */
       this.photoMax = opts.photoMax || 96;
-      /* [v2.43] 预算 24 → 60：实测星云里同时有 **54 张**在屏上（自转时最多 57），
-         预算 24 时永远有 30 张拿不到纹理，随自转在"最近 24 张"里进进出出，
-         每秒约 1.4 次驱逐+重传，每次重传那张卡片就凭空闪一下——这就是"图片老是一闪一闪"的根因。
-         通过缩小纹理的长边控制显存，保留足够的槽位，避免自转时反复驱逐。 */
+      /* 通过缩小纹理的长边控制显存，保留足够的槽位，避免自转时反复驱逐。 */
       this.photoEdge = this.mobile ? 384 : 480;
       this.focusReady = false;
       this.photoBudget = opts.photoBudget || 60;
       this.photoUp = 3; this.photoDown = 4;
-      this.photoResident = 0; this.photoPending = 0;
+      this.nextPhotoCheck = 0;
       this.photoAspect = 0.75;            // 竖版照片；cover 裁切后框形不变
       this.treeVisible = true;
       this.floorVisible = true;
@@ -1498,7 +1672,7 @@ void main(){
       this._prevIntro = null;
       this.elapsed = 0;
       this.fps = 60;
-      this._fpsAcc = 0; this._fpsFrames = 0; this._fpsT = 0;
+      this._fpsAcc = 0; this._fpsFrames = 0;
       this.gl = null;
       this._prog = {};
       this.errors = [];
@@ -1584,6 +1758,7 @@ void main(){
     crownBurst() {
       if (!this.gl) return;
       const n = 90, O = [0, 9.93, 0];
+      const colors = THEME.sparkColors.map((warm, i) => iceColor(warm, ICE_SPARKS[i], this.themeMix));
       for (let i = 0; i < n; i++) {
         const idx = this._burstCursor; this._burstCursor = (this._burstCursor + 1) % this.burstMax;
         const i3 = idx * 3;
@@ -1595,7 +1770,7 @@ void main(){
         this.bVel[i3] = Math.sin(phi) * Math.cos(theta) * speed;
         this.bVel[i3 + 1] = Math.cos(phi) * speed * 0.85 + 0.85;
         this.bVel[i3 + 2] = Math.sin(phi) * Math.sin(theta) * speed;
-        const c = THEME.sparkColors[i % THEME.sparkColors.length];
+        const c = colors[i % colors.length];
         this.bCol[i3] = c[0]; this.bCol[i3 + 1] = c[1]; this.bCol[i3 + 2] = c[2];
         this.bSize[idx] = 0.20 + Math.random() * 0.34;
         this.bAge[idx] = 0; this.bMaxAge[idx] = 0.75 + Math.random() * 0.85; this.bLife[idx] = 1.0;
@@ -1670,7 +1845,7 @@ void main(){
       /* [v2.7] 树顶星点云 + 爆发火花池 */
       const starPts = buildStarParticles(420);
       this.starPBuf = {
-        aStar: this._buf(starPts.star), aPhase: this._buf(starPts.phase), aSize: this._buf(starPts.size)
+        aStar: this._buf(starPts.star), aHeart: this._buf(starPts.heart), aPhase: this._buf(starPts.phase), aSize: this._buf(starPts.size)
       };
       this.starPN = starPts.count;
       this._initBurst();
@@ -1681,9 +1856,7 @@ void main(){
         position: this._buf(snow.position), size: this._buf(snow.size),
         phase: this._buf(snow.phase), speed: this._buf(snow.speed), spin: this._buf(snow.spin)
       };
-      this.snowN = 19;
-      const p2 = THEME.palette[2], tintMax = Math.max(1, p2[0], p2[1], p2[2]);
-      this.snowTint = [p2[0] / tintMax, p2[1] / tintMax, p2[2] / tintMax];
+      this.snowN = snow.size.length;
 
       /* 绸带 */
       const rib = buildRibbon();
@@ -1728,13 +1901,13 @@ void main(){
     /* 源项目 :180-182：只有竖屏手机用 22，其余 23 */
     _defaultDistance() { return (this.mobile && this.cssH > this.cssW * 1.1) ? 22.0 : 23.0; }
 
-    /* 源项目 :747-751：宽桌面（>820px 且 aspect>1.1）把机位拉近最多 12%，树散成星云时逐步还原。
-       取点、照片放大、分栏 dolly 的镜头基向量都读 viewDistance()，保证和渲染机位同源。 */
+    // 横屏只拉近树的镜头，散成星云时逐步还原。投影和点击命中共用机位。
     viewDistance() {
-      if (this.mobile || (this.cssW || 0) <= 820) return this.distance;
       const aspect = (this.cssW || 1) / (this.cssH || 1);
-      const wide = clamp((aspect - 1.1) / 0.45, 0, 1);
-      return this.distance / (1 + 0.12 * wide * (1 - clamp(this.scatter || 0, 0, 1)));
+      const zoom = this.mobile
+        ? 0.20 * clamp((aspect - 1.15) / 0.4, 0, 1)
+        : (this.cssW > 820 ? 0.12 * clamp((aspect - 1.1) / 0.45, 0, 1) : 0);
+      return this.distance / (1 + zoom * (1 - clamp(this.scatter || 0, 0, 1)));
     }
 
     resize() {
@@ -1752,13 +1925,33 @@ void main(){
       let dpr = Math.min(global.devicePixelRatio || 1, dprCap);
       const maxDim = this.mobile ? Math.min(960, preset.maxDim) : preset.maxDim;
       let w = Math.max(1, Math.round(cssW * dpr)), h = Math.max(1, Math.round(cssH * dpr));
-      const cap = Math.min(1, maxDim / Math.max(w, h));
+      const cap = Math.min(1, maxDim / Math.max(w, h)) * this.renderScale;
       w = Math.max(1, Math.round(w * cap)); h = Math.max(1, Math.round(h * cap));
       if (w === this.renderW && h === this.renderH) return;
       this.canvas.width = w; this.canvas.height = h;
       this.renderW = w; this.renderH = h;
       this.pixelScale = (h * 0.5) / Math.tan((FOV * Math.PI) / 360);
       this._makeTargets(w, h);
+    }
+
+    // 只调手机画布的分辨率，保留粒子数量、色彩和高清照片层。连续多秒掉帧才降档。
+    _sampleFrame(ms) {
+      if (ms <= 0 || ms > 500) return;
+      this._fpsAcc += ms;
+      this._fpsFrames++;
+      if (this._fpsAcc < 1000) return;
+      this.fps = this._fpsFrames * 1000 / this._fpsAcc;
+      this._fpsAcc = this._fpsFrames = 0;
+      if (!this.mobile || this.intro !== 1) return;
+      this.slowWindows = this.fps < 26 ? this.slowWindows + 1 : 0;
+      this.fastWindows = this.fps > 45 ? this.fastWindows + 1 : 0;
+      if (this.dragging || (this.scatter > 0 && this.scatter < 1)) return;
+      const scale = this.slowWindows >= 3 ? .86 : this.fastWindows >= 6 ? 1 : this.renderScale;
+      if (scale !== this.renderScale) {
+        this.renderScale = scale;
+        this.slowWindows = this.fastWindows = 0;
+        this.resize();
+      }
     }
 
     _texFor(w, h) {
@@ -1787,13 +1980,71 @@ void main(){
       this.bB = this._texFor(bw, bh);
     }
 
+    _resetTheme() {
+      this.flowTime = 0;
+      // 首轮延长蓝粉停留时间，让每次流光抵达树顶时自动换色已经完成。
+      this.themeSeconds = -THEME_HOLD;
+      this.themeMix = iceBlend(0);
+      this.themeDrag = null;
+      this.themeVelocity = 0;
+    }
+
+    resetIntro() {
+      this._resetTheme();
+      this.starBurstDone = false;
+      this.starShakeStart = null;
+      this._prevIntro = null;
+      this.burstAlive = this._burstDirty = false;
+      this.bLife.fill(0);
+      this.pulseStrength = 0;
+      this.photoGate = this.photoGateWant = this.focusMix = 0;
+      this.focus = -1;
+      for (const p of this.photos) {
+        p.alpha = 0;
+        p.center = p.base.slice();
+      }
+    }
+
+    _advanceTheme(dt) {
+      if (this.intro === 0) return this._resetTheme();
+      // 包括手动换色在内，进照片海后冻结点击时的颜色，树收回后再继续。
+      if (!this.treeVisible || this.scatter > 0) return;
+      const target = iceBlend(this.themeSeconds);
+      if (this.themeMix !== target) {
+        // 滑动把时钟定位到目标主题。等颜色追上后再开始计算自动停留时间。
+        // 反向滑动先减速再转向。首尾缓动各约 0.12 秒，全程约 1.5 秒。
+        const delta = target - this.themeMix;
+        const step = Math.min(dt, .12);
+        const speed = 1 / (SWIPE_SECONDS - .12);
+        const accel = speed / .12;
+        const desired = Math.sign(delta) * Math.min(speed, Math.sqrt(2 * accel * Math.abs(delta)));
+        this.themeVelocity += clamp(desired - this.themeVelocity, -accel * step, accel * step);
+        const move = this.themeVelocity * step;
+        this.themeMix = clamp(this.themeMix + move, 0, 1);
+        if ((target - this.themeMix) * delta <= 0) {
+          this.themeMix = target;
+          this.themeVelocity = 0;
+        }
+      } else if (this.autoSpin && !this.dragging && this.intro === 1) {
+        this.themeSeconds += dt;
+        this.themeMix = iceBlend(this.themeSeconds);
+      }
+    }
+
     /* ---------- 对外状态 ---------- */
     setIntro(p) { this.intro = clamp(p, 0, 1); }
     setIntroYaw(rad) { this.introYaw = +rad || 0; }
     setVisible(v) { this.treeVisible = !!v; }
     setFloorVisible(v) { this.floorVisible = !!v; }
     setSpin(on) { this.autoSpin = on ? ORBIT.spin : 0; if (!on) this.targetYaw = this.yaw; }
-    setDragging(n) { this.dragging = n | 0; }
+    setDragging(n) {
+      // 双指缩放结束后，等所有手指离开再接受下一次换色手势。
+      if (!n || n > 1) this.themeDrag = null;
+      else if (!this.dragging && this.treeVisible && this.scatter === 0) {
+        this.themeDrag = { x: 0, y: 0 };
+      }
+      this.dragging = n | 0;
+    }
     orbitOff() { this.autoSpin = 0; this.targetYaw = this.yaw; }
 
     /* 拖动：dx/dy 是**本次 pointermove 的像素增量**，touch=true 时水平方向取反，
@@ -1805,6 +2056,17 @@ void main(){
       const dPitch = (rotated ? -dxPx : dyPx) * ORBIT.pitchPx;
       this.targetYaw += dYaw;                                  // 不限位：可以一路转过去
       this.targetPitch = clamp(this.targetPitch + dPitch, ORBIT.pitchMin, ORBIT.pitchMax);
+      const drag = this.themeDrag;
+      if (drag && this.treeVisible && this.scatter === 0 && this.intro > 0) {
+        drag.x += dxPx;
+        drag.y += dyPx;
+        if (Math.hypot(drag.x, drag.y) >= SWIPE_THRESHOLD) {
+          // 长拖、折返只算一次。连续滑动按上次目标反转，不用等过渡结束。
+          this.themeSeconds = iceBlend(this.themeSeconds) >= .5 ? HALF_CYCLE : 0;
+          if (this.themeMix === iceBlend(this.themeSeconds)) this.themeVelocity = 0;
+          this.themeDrag = null;
+        }
+      }
     }
     /* 缩放：kind='pinch' 传 (lastDist - d)，kind='wheel' 传 deltaY；系数与夹取照抄 */
     zoomBy(delta, kind) {
@@ -2034,24 +2296,34 @@ void main(){
     setPhotos(list) {
       const gl = this.gl;
       if (!gl || !this.pPhoto || !Array.isArray(list)) return 0;
-      for (const old of this.photos) if (old.tex) gl.deleteTexture(old.tex);
+      // 纯访客相册新增照片时，按 URL 移交已有纹理，不让整片星云重新下载和闪烁。
+      const reusable = new Map();
+      for (const old of this.photos) {
+        old.cancelLoad?.();
+        if (!old.tex) continue;
+        if (reusable.has(old.src)) gl.deleteTexture(old.tex);
+        else reusable.set(old.src, old);
+      }
       this.photos = []; this.focus = -1; this.focusMix = 0;
       const GA = 2.39996323;
       const n = Math.min(this.photoMax, list.length);
-      /* 张数越多，壳层越要往外、往上下摊开，单张越小——否则 74 张挤在同一圈里就是"糊成墙"。
-         spread=0（≤12 张）时公式退化成 v2.1 那一版，画面与之前定标的完全一致。 */
+      // 只放大世界坐标中 XZ 平面的半径，保留原来的角度、高度和远近透视。
+      const ringScale = 1.12;
       const spread = clamp((n - 12) / 62, 0, 1);
       const sizeK = clamp(Math.sqrt(14 / Math.max(1, n)), 0.72, 1);   // [v2.3] 收缩地板从 0.5 提到 0.72
       list.slice(0, this.photoMax).forEach((raw, i) => {
         const p = typeof raw === 'string' ? { src: raw } : raw;
         const a = i * GA + 0.6;
-        const rr = 8.8 + 3.0 * (0.5 + 0.5 * Math.sin(i * 1.7 + 0.4)) + 3.4 * spread * ((i % 3) / 2);
+        const smallAlbum = p.guest && n <= 3;
+        const radius = smallAlbum ? 2.6 : 8.8 + 3.0 * (0.5 + 0.5 * Math.sin(i * 1.7 + 0.4)) + 3.4 * spread * ((i % 3) / 2);
+        const rr = radius * ringScale;
         /* 字占的是 y≈3.4–7.5 那条带（camera-facing），所以照片只排**上/下两条带**。
            上一版按 1.8–8.6 均匀撒，好几张正好压在字后面，看着像一堵灰墙。
            剩下的偶发遮挡交给每帧 shade（挡字就压暗）——不靠挪位，挪会跳。 */
         const up = (i % 2 === 0);
         const ph = (i * 0.2113 + 0.17) % 1;
-        const yy = up ? (8.5 + (1.1 + 4.2 * spread) * ph)          // 上带：12 张时 8.5–9.6，74 张时 8.5–13.8
+        const yy = smallAlbum ? [10.3, -.65, 12.7][i]
+                      : up ? (8.5 + (1.1 + 4.2 * spread) * ph)          // 上带：12 张时 8.5–9.6，74 张时 8.5–13.8
                       : (0.45 + (1.25 + 1.4 * spread) * ph);        // 下带：贴着金色尘盘，不往 y<0 掉
         const sc = (0.86 + 0.34 * (0.5 + 0.5 * Math.sin(i * 2.7 + 1.1))) * sizeK;
         const rec = { sc,
@@ -2060,11 +2332,17 @@ void main(){
           center: [Math.cos(a) * rr, yy, Math.sin(a) * rr],
           size: [this.photoW * sc, this.photoW * sc / this.photoAspect],
           aspect: 0, uv: [1, 1, 0, 0], tex: null, alpha: 0, fade: 0, shade: 1,
-          loading: false, next: null, bad: 0, onScreen: false, depth: 1e9, offFrames: 0, i
+          loading: false, priority: !!p.priority, next: null, bad: 0, onScreen: false, depth: 1e9, offFrames: 0, i
         };
+        const old = reusable.get(p.src);
+        if (old) {
+          rec.tex = old.tex; rec.aspect = old.aspect; rec.fade = old.fade;
+          reusable.delete(p.src);
+        }
         this.photos.push(rec);                      // 注意：**这里不 new Image()**，交给 streamPhotos
       });
-      this.photoResident = 0; this.photoPending = 0;
+      for (const old of reusable.values()) gl.deleteTexture(old.tex);
+      this.nextPhotoCheck = 0;
       return this.photos.length;
     }
     /* 只在"这一张要用"时才下载 + 解码 + 上传；上传完就把 Image 扔掉，
@@ -2078,10 +2356,22 @@ void main(){
       const src = next && !fallback ? next.src : rec.src;
       const im = new Image();
       rec.loading = true;
-      const current = () => this.gl && this.photos[rec.i] === rec && rec.next === next;
-      const failed = () => {
+      // 成功、失败、超时、换图共用一次收尾。迟到的回调不能覆盖新照片。
+      const finish = () => {
+        if (rec.cancelLoad !== cancel) return false;
+        clearTimeout(timeout);
+        im.onload = im.onerror = null;
+        rec.cancelLoad = null;
         rec.loading = false;
-        if (!current()) return;
+        return true;
+      };
+      const cancel = () => {
+        if (finish()) im.removeAttribute('src');
+      };
+      rec.cancelLoad = cancel;
+      const failed = () => {
+        if (!finish()) return;
+        im.removeAttribute('src');
         if (fallback) { rec.fallbackFailed = true; return; }
         rec.tries = (rec.tries || 0) + 1;
         if (rec.tries >= 5) {
@@ -2090,12 +2380,14 @@ void main(){
         }
         rec.retryAt = performance.now() + 400 * rec.tries;
       };
+      const timeout = setTimeout(failed, PHOTO_TIMEOUT_MS);
       im.onload = () => {
-        rec.loading = false;
-        if (!current() || (next && this.focus === rec.i)) return;
+        if (rec.cancelLoad !== cancel) return;
+        if (next && this.focus === rec.i) return cancel();
         let made;
         try { made = this._texOf(im); } catch (_) { failed(); return; }
         if (!made) { failed(); return; }
+        finish();
         if (rec.tex) this.gl.deleteTexture(rec.tex);
         rec.tex = made.tex;
         rec.aspect = made.aspect;
@@ -2116,30 +2408,39 @@ void main(){
       im.src = src;
       return true;
     }
-    /* billboard 在屏幕上的框：photoRects / pickPhoto / streamPhotos **共用这一份数学**，
-       三处各写一遍迟早会对不上（2D 那边已经为此穿帮过一次）。 */
+    /* 照片平行于屏幕，中心和四角深度相同，只需投影一次。 */
     _rectOf(p) {
       const b = this.basis;
       if (!b) return null;
       const c = this._project(p.center);
       if (!c) return null;
-      const rx = this._project([p.center[0] + b.r[0] * p.size[0] / 2, p.center[1] + b.r[1] * p.size[0] / 2, p.center[2] + b.r[2] * p.size[0] / 2]);
-      const ry = this._project([p.center[0] + b.u[0] * p.size[1] / 2, p.center[1] + b.u[1] * p.size[1] / 2, p.center[2] + b.u[2] * p.size[1] / 2]);
-      const hw = rx ? Math.abs(rx.sx - c.sx) : 0, hh = ry ? Math.abs(ry.sy - c.sy) : 0;
+      const hw = this.proj[0] * p.size[0] * this.cssW / (4 * c.w);
+      const hh = this.proj[5] * p.size[1] * this.cssH / (4 * c.w);
       return { sx: c.sx, sy: c.sy, hw, hh, depth: c.w,
                on: c.sx > -hw && c.sx < (this.cssW || 1) + hw && c.sy > -hh && c.sy < (this.cssH || 1) + hh };
     }
-    streamPhotos() {
+    streamPhotos(preview) {
       const gl = this.gl;
       if (!gl || !this.photos.length || !this.basis || this.errors.length) return;
+      // 树还在展示时只做低频预取；一开始散开立即按当前视野补图。
+      const now = performance.now();
+      if (preview && now < this.nextPhotoCheck) return;
+      this.nextPhotoCheck = now + 180;
+      const net = global.navigator?.connection;
+      const slow = net?.saveData || ['slow-2g', '2g', '3g'].includes(net?.effectiveType);
+      const concurrency = slow ? 2 : preview ? 3 : 6;
+      const warmLimit = slow ? 4 : this.intro < .8 ? 6 : this.mobile ? 12 : 18;
       const cand = [];
+      let pending = 0, resident = 0;
       for (const p of this.photos) {
+        if (p.loading) pending++;
+        if (p.tex) resident++;
         const r = this._rectOf(p);
         p.onScreen = !!(r && r.on); p.depth = r ? r.depth : 1e9;
         p.pxH = r ? r.hh : 0; p.pxW = r ? r.hw : 0;        // 屏幕上的半高/半宽，shade 要用
         if (p.onScreen) cand.push(p);
       }
-      cand.sort((a, b) => a.depth - b.depth);                       // 近的先进显存
+      cand.sort((a, b) => (a.tries || 0) - (b.tries || 0) || a.depth - b.depth);
       const want = cand.slice(0, this.photoBudget);
       if (this.focus >= 0 && this.photos[this.focus]) want.unshift(this.photos[this.focus]);  // 放大那张永远要在
       const need = new Set(want);
@@ -2148,10 +2449,16 @@ void main(){
         for (const p of this.photos) if (p.next) need.add(p);
       }
       // 同时在途的请求也有上限；失败退避中的格子不占用本帧预算。
-      let room = Math.min(this.photoUp, 6 - this.photos.filter(p => p.loading).length);
+      let room = Math.min(this.photoUp, concurrency - pending);
+      let slots = Math.min(warmLimit, this.photoBudget) - resident - pending;
       for (const p of need) {
         if (room <= 0) break;
-        if ((!p.tex || p.next) && this._photoLoad(p)) room--;
+        if (p.tex && !p.next) continue;
+        if (preview && !p.tex && slots <= 0 && !(p.next?.priority || p.priority)) continue;
+        if (this._photoLoad(p)) {
+          room--;
+          if (!p.tex) slots--;
+        }
       }
       /* 释放要有硬顶：只靠"离开屏幕 75 帧"这种软条件，快速转一圈就能把 74 张全留在显存里
          （实测峰值 73 ≈ 190MB，等于没做流送）。所以这里每帧先按"不在需要列表里、且离得最远"的顺序
@@ -2169,9 +2476,6 @@ void main(){
           if (dn >= this.photoDown) break;
         }
       }
-      let res = 0, pen = 0;
-      for (const p of this.photos) { if (p.tex) res++; if (p.loading) pen++; }
-      this.photoResident = res; this.photoPending = pen;
     }
     setPhotoBudget(n) { this.photoBudget = Math.max(4, Math.min(64, n | 0)); }
     /* ---------- [轮播] 换一张卡的内容，**不动位置** ----------
@@ -2184,6 +2488,8 @@ void main(){
       const rec = this.photos[i];
       if (!rec || !item?.src || this.errors.length) return false;
       if (rec.next?.src === item.src && !rec.bad) return true;
+      rec.cancelLoad?.();
+      this.nextPhotoCheck = 0;
       rec.bad = rec.tries = rec.retryAt = 0;
       rec.fallbackFailed = false;
       if (rec.src === item.src) {
@@ -2193,7 +2499,7 @@ void main(){
         item.commit?.();
         return false;
       }
-      // streamPhotos 按可见度调度。旧请求的回调通过对象身份检查自动失效。
+      // 保留旧纹理直到新图可用。
       rec.next = item;
       return true;
     }
@@ -2374,8 +2680,8 @@ void main(){
        所以远近靠绘制顺序解决：先远后近。 */
     _drawPhotos(gl) {
       const PH = this.pPhoto, b = this.basis;
-      if (!PH || !b || !this.photos.length) return;
-      const list = this.photos.filter(p => p.alpha > 0.004 && p.tex);
+      if (!PH || !b || !this.photos.length || this.photoGate <= .06) return;
+      const list = this.photos.filter(p => p.alpha > 0.004 && p.tex && (p.onScreen || p.i === this.focus));
       if (!list.length) return;
       list.sort((x, y) => (
         (b.eye[0] - y.center[0]) ** 2 + (b.eye[1] - y.center[1]) ** 2 + (b.eye[2] - y.center[2]) ** 2) -
@@ -2400,14 +2706,14 @@ void main(){
         const rw = Math.min(p.size[0], p.size[1]) * 0.085;
         PH.v2('u_round', rw / p.size[0], rw / p.size[1]);
         PH.u('u_alpha', clamp(p.alpha * p.shade, 0, 1));
+        PH.u('u_focus', this.focus === p.i ? 1 : 0);
         PH.u('u_exposure', this.focus === p.i ? 1.0 + 0.12 * this.focusMix : 0.86);                      // 星河里不能挂"刺眼的白方块"
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         this._tick('photo');
       }
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE);              // 还给粒子
     }
-    /* 屏幕点 → 哪张照片：billboard 在屏幕上就是轴对齐矩形，
-       把中心和"半宽/半高"各投影一次就能拿到像素框，比算包围盒省事。
+    /* 屏幕点 → 哪张照片：billboard 在屏幕上就是轴对齐矩形。
        nx/ny 用页面坐标（ny 从顶部量），与 sy 同一套口径。 */
     pickPhoto(nx, ny) {
       const W = this.cssW || 1, H = this.cssH || 1;
@@ -2463,14 +2769,24 @@ void main(){
       const t = this.elapsed;
 
       /* fps 统计 */
-      this._fpsFrames++; this._fpsAcc += dt;
-      if (this._fpsAcc > 1.0) { this.fps = this._fpsFrames / this._fpsAcc; this._fpsFrames = 0; this._fpsAcc = 0; }
+      this._sampleFrame(ms);
 
       /* 自转：只要还有活跃指针就不转，松手立即恢复（源项目 :984-986 的 !dragging.size） */
       /* 自转是匀速累加，用真实时间（sdt），掉帧时不该跟着 dt 的夹取一起变慢；
          追赶量另外用被夹过的 dt，这样卡顿不会变成"跳一大格"。 */
       const sdt = Math.min(0.25, ms / 1000);
       if (this.autoSpin && !this.dragging) this.targetYaw += sdt * this.autoSpin;
+      this._advanceTheme(sdt);
+      const ice = this.themeMix;
+      // 流光从树底起步，接近树顶时点亮轮廓，余下时间留给星尘消散。
+      if (this.intro < 1) this.flowTime = 0;
+      else if (this.treeVisible && !this.scatter) this.flowTime = (this.flowTime + sdt) % HALF_CYCLE;
+      const sec = this.flowTime, run = clamp(sec / 6.65, 0, 1);
+      const flow = [
+        .5 - .5 * Math.cos(Math.PI * run),
+        smooth(sec / .65) * (1 - smooth((sec - 5.95) / .85)),
+        sec - 5.94
+      ];
       /* 阻尼：开场生长期（intro<0.9）手感更绵、成形后收紧到几乎跟手（:989-992） */
       const camDamp = 1 - Math.exp(-dt * (this.intro < 0.9 ? ORBIT.dampSoft : ORBIT.dampFirm));
       /* 一条公式做完两件事：每帧步长封顶（rateMax·dt），再把欠账封顶（拉 target，
@@ -2487,15 +2803,14 @@ void main(){
       [this.distance, this.targetDistance] = chase(this.distance, this.targetDistance, ORBIT.lagDist, ORBIT.rateDist);
       if (this.pulseStrength) { this.pulseAge += dt; if (this.pulseAge > 3.2) this.pulseStrength = 0; }
 
-      /* [v2.7] 树顶星展示：intro 0.74 时 90 颗火花 + 从树冠滚下去的脉冲（源项目 :969-973）；
-         0.92 星完全展示后开始振动（先强后弱）。intro 退回 0 时复位，重播开场能再来一遍。 */
+      // 粒子到顶后触发一次爆闪，等树顶形状完全显现再开始轻颤。
       const prevIntro = this._prevIntro == null ? this.intro : this._prevIntro;
       if (this.intro < 0.5) { this.starBurstDone = false; this.starShakeStart = null; }
-      if (!this.starBurstDone && prevIntro < 0.74 && this.intro >= 0.74) {
+      if (!this.starBurstDone && prevIntro < 0.805 && this.intro >= 0.805) {
         this.starBurstDone = true;
         this.crownBurst();
       }
-      if (this.starShakeStart == null && this.intro >= 0.92) this.starShakeStart = t;
+      if (this.starShakeStart == null && this.intro >= 0.965) this.starShakeStart = t;
       this._prevIntro = this.intro;
       if (this.burstAlive) this._updateBurst(dt);
 
@@ -2512,10 +2827,11 @@ void main(){
 
       /* [v2.1] 照片层：先取相机基向量（billboard 与命中都要用），再推状态、摆位置 */
       this.basis = this.cameraBasis();
-      this.updatePhotos(dt);
-      this.streamPhotos();                                       // [v2.2] 谁进屏幕谁进显存
-      this.shadePhotos();
-      for (const q of this.photos) {
+      const photosActive = this.photoGate > .001 || this.photoGateWant > 0 || this.focusMix > .001;
+      if (photosActive || performance.now() >= this.nextPhotoCheck) this.updatePhotos(dt);
+      this.streamPhotos(!this.scatter || (!photosActive && this.scatter === 1));
+      if (this.photoGate > .06) this.shadePhotos();
+      if (photosActive) for (const q of this.photos) {
         let tx0 = q.base[0], ty0 = q.base[1], tz0 = q.base[2];
         if (this.focus === q.i) {                       // 放大：拉到相机正前方 dd 处
           const dd = Math.max(4.2, this.viewDistance() - 9.5), b = this.basis;
@@ -2531,7 +2847,6 @@ void main(){
         q.center[1] += (ty0 - q.center[1]) * kk;
         q.center[2] += (tz0 - q.center[2]) * kk;
       }
-
       /* 1. 主场景 → mainTarget */
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.main.fb);
       gl.viewport(0, 0, this.renderW, this.renderH);
@@ -2543,7 +2858,7 @@ void main(){
       gl.useProgram(P.p);
       P.m4('projectionMatrix', this.proj);
       P.m4('modelViewMatrix', this.view);
-      P.u('u_time', t);
+      P.v3('u_flow', flow); P.u('u_time', t);
       P.u('u_pixelScale', this.pixelScale);
       P.u('u_sizeBoost', QUALITY[this.quality].sizeBoost);
       P.u('u_densityNormalizer', this.parts.densityNormalizer * this.gain);
@@ -2564,16 +2879,19 @@ void main(){
       P.u('u_textTwist', this.textTwist || 0);
       P.u('u_textWord', this.textWord || 0);          // [v2.20] 矢量字面层接管 → 粒子字退场
       P.u('u_scatterTwist', 1.35);
-      P.u('u_intro', this.intro);
+      P.v3('u_iceBlue', ICE_BLUE);
+      P.v3('u_blush', BLUSH);
+      P.u('u_ice', ice); P.u('u_intro', this.intro);
       P.u('u_countdown', -1);
       P.u('u_countdownRestore', 0);
       P.i('u_treeVisible', this.treeVisible ? 1 : 0);
+      P.i('u_mobile', this.mobile ? 1 : 0);
       P.i('u_floorVisible', this.floorVisible ? 1 : 0);
       P.i('u_digits', 0);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this._dummyTex);
       P.v3('u_skyAtmo', THEME.skyGlow);
-      P.v3('u_starCore', THEME.starCore);
+      P.v3('u_starCore', iceColor(THEME.starCore, ICE_CORE, ice));
       for (let i = 0; i < 5; i++) P.v3('u_palette[' + i + ']', THEME.palette[i]);
       P.v3('u_pulseOrigin', this.pulseOrigin || [0, 4.6, 0]);
       P.u('u_pulseAge', this.pulseAge == null ? 10 : this.pulseAge);
@@ -2584,37 +2902,46 @@ void main(){
       this._tick('tree');
     gl.drawArrays(gl.POINTS, 0, this.parts.count);
 
-      /* 2. 丝绸绸带 */
-      const R = this.pRib;
-      gl.useProgram(R.p);
-      R.m4('projectionMatrix', this.proj);
-      R.m4('modelViewMatrix', this.view);
-      R.u('u_time', t); R.u('u_scatter', 0); R.u('u_intro', this.intro);
-      R.v3('u_ribbonColor', THEME.ribbonColor);
-      this._bindAttrib(R, [['position', this.ribBuf.position, 3], ['aEdge', this.ribBuf.edge, 1], ['aProgress', this.ribBuf.progress, 1]]);
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ribIdx);
-      this._tick('ribbon');
-    if (this.treeVisible) gl.drawElements(gl.TRIANGLES, this.ribN, gl.UNSIGNED_SHORT, 0);
+      /* 2. 开场仅绘制树身粒子，成树后恢复原有的流光网格。 */
+      const sc = this.scatter;
+      if (this.intro === 1 && this.treeVisible && sc < .48) {
+        const R = this.pRib;
+        gl.useProgram(R.p);
+        R.m4('projectionMatrix', this.proj);
+        R.m4('modelViewMatrix', this.view);
+        R.v3('u_flow', flow); R.u('u_time', t); R.u('u_scatter', sc); R.u('u_intro', this.intro);
+        R.v3('u_ribbonColor', iceColor(THEME.ribbonColor, BLUSH, ice));
+        this._bindAttrib(R, [['position', this.ribBuf.position, 3], ['aEdge', this.ribBuf.edge, 1], ['aProgress', this.ribBuf.progress, 1]]);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ribIdx);
+        this._tick('ribbon');
+        gl.drawElements(gl.TRIANGLES, this.ribN, gl.UNSIGNED_SHORT, 0);
+      }
 
       /* 3. 树顶五角星 */
       /* [v2.7.2] 星随 scatter 参与散/聚（替代 v2.7.1 的 0.02 硬切，收回成树时不再乍现）：
          SDF 星把 intro 乘上包络拉过渐显阈值，粒子星在顶点着色器里按同一条包络缩点、沿 morph 收向中心。
          scatter ≥ 0.55 后整组不可见，直接跳过绘制。 */
-      const sc = this.scatter || 0;
       const starEnv = 1 - smooth((sc - 0.02) / 0.53);
       const starShown = this.treeVisible && sc < 0.55;
-      const S = this.pStar;
-      gl.useProgram(S.p);
-      S.m4('projectionMatrix', this.proj);
-      S.m4('modelViewMatrix', this.view);
-      S.u('u_time', t); S.u('u_pixelScale', this.pixelScale); S.u('u_scatter', sc);
-      S.u('u_intro', this.intro * starEnv); S.u('u_countdownVisibility', 1);
-      S.u('u_starMax', Math.min(224, this.maxPoint));
-      S.v3('u_starBody', THEME.starBody); S.v3('u_starCore', THEME.starCore);
-      S.i('u_depthOnly', 0);
-      this._bindAttrib(S, [['position', this.starBuf, 3]]);
+      // 形变集中在换色中间约 2.5 秒，星芒随粒子散开而淡出。
+      const progress = clamp((ice - .15) / .70, 0, 1);
+      const starAlpha = 1 - smooth((progress - .025) / .30);
+      // Only the five-pointed star has a solid glow pass.
+      if (starShown && starAlpha > 0) {
+        const S = this.pStar;
+        gl.useProgram(S.p);
+        S.m4('projectionMatrix', this.proj);
+        S.m4('modelViewMatrix', this.view);
+        S.u('u_time', t); S.u('u_pixelScale', this.pixelScale); S.u('u_scatter', sc);
+        S.u('u_intro', this.intro * starEnv); S.u('u_countdownVisibility', 1);
+        S.u('u_starMax', Math.min(224, this.maxPoint));
+        S.i('u_depthOnly', 0);
+        this._bindAttrib(S, [['position', this.starBuf, 3]]);
+        S.u('u_opacity', starAlpha);
+        S.v3('u_starBody', THEME.starBody); S.v3('u_starCore', THEME.starCore);
+        gl.drawArrays(gl.POINTS, 0, 1);
+      }
       this._tick('star');
-    if (starShown) gl.drawArrays(gl.POINTS, 0, 1);
 
       /* 3b. 星体点云（v2.7：星"用粒子来做"，与 SDF 星同机位、同显隐；u_scatter 透传真实值参与散/聚） */
       if (starShown) {
@@ -2622,14 +2949,24 @@ void main(){
         gl.useProgram(SP.p);
         SP.m4('projectionMatrix', this.proj);
         SP.m4('modelViewMatrix', this.view);
-        SP.u('u_time', t); SP.u('u_pixelScale', this.pixelScale);
+        SP.v3('u_flow', flow); SP.u('u_time', t); SP.u('u_pixelScale', this.pixelScale);
         SP.u('u_intro', this.intro); SP.u('u_scatter', sc);
         SP.u('u_shakeAge', this.starShakeStart == null ? -1 : (t - this.starShakeStart));
         SP.v3('u_crown', [0, 9.93, 0]);
         SP.v3('u_camR', bb.r); SP.v3('u_camU', bb.u);
+        SP.u('u_progress', progress);
         SP.v3('u_starBody', THEME.starBody); SP.v3('u_starCore', THEME.starCore);
-        this._bindAttrib(SP, [['aStar', this.starPBuf.aStar, 2], ['aPhase', this.starPBuf.aPhase, 1], ['aSize', this.starPBuf.aSize, 1]]);
+        SP.v3('u_iceBlue', ICE_BLUE); SP.v3('u_blush', BLUSH);
+        const buf = this.starPBuf;
+        this._bindAttrib(SP, [['aStar', buf.aStar, 2], ['aHeart', buf.aHeart, 3],
+                              ['aPhase', buf.aPhase, 1], ['aSize', buf.aSize, 1]]);
+        SP.i('u_echo', 0);
         gl.drawArrays(gl.POINTS, 0, this.starPN);
+        // 复用轮廓粒子，三个实例分别绘制亮点和两段渐淡的拖尾。
+        if (flow[2] > 0 && flow[2] < 2.56 && sc < .1) {
+          SP.i('u_echo', 1);
+          gl.drawArraysInstanced(gl.POINTS, 0, ice > .5 ? 200 : this.starPN, 3);
+        }
         this._tick('starp');
       }
 
@@ -2647,13 +2984,15 @@ void main(){
         this._tick('burst');
       }
 
-      /* 4. 六瓣大冰晶 */
+      /* 4. 轻柔细雪 */
       const W = this.pSnow;
       gl.useProgram(W.p);
       W.m4('projectionMatrix', this.proj);
       W.m4('modelViewMatrix', this.view);
       W.u('u_time', t); W.u('u_pixelScale', this.pixelScale); W.u('u_intro', this.intro);
-      W.u('u_scatter', 0); W.v3('u_tint', this.snowTint);
+      W.v3('u_iceBlue', ICE_BLUE);
+      W.v3('u_blush', BLUSH);
+      W.u('u_ice', ice); W.u('u_scatter', 0);
       W.u('u_maxPoint', this.maxPoint);
       this._bindAttrib(W, [['position', this.snowBuf.position, 3], ['aSize', this.snowBuf.size, 1],
         ['aPhase', this.snowBuf.phase, 1], ['aSpeed', this.snowBuf.speed, 1], ['aSpin', this.snowBuf.spin, 1]]);
@@ -2742,7 +3081,10 @@ this._tick('blurV');
 
     dispose() {
       const gl = this.gl; if (!gl) return;
-      for (const p of this.photos) if (p.tex) gl.deleteTexture(p.tex);   // [v2.1] 照片纹理也要还
+      for (const p of this.photos) {
+        p.cancelLoad?.();
+        if (p.tex) gl.deleteTexture(p.tex);
+      }
       [this.main, this.bA, this.bB].forEach(t => this._delTarget(t));
       this.gl = null;
     }
@@ -2762,6 +3104,7 @@ this._tick('blurV');
       ok: t.gl != null && t.errors.length === 0,
       errors: t.errors,
       impl: t,
+      resetIntro: () => t.resetIntro(),
       setIntro: (p) => t.setIntro(p),
       setIntroYaw: (rad) => t.setIntroYaw(rad),
       setVisible: (v) => t.setVisible(v),
@@ -2847,10 +3190,11 @@ this._tick('blurV');
       get focusMix() { return t.focusMix; },
       get photoRects() { return t.photoRects(); },
       get photoState() {
-        return { n: t.photos.length, resident: t.photoResident, pending: t.photoPending,
+        const loaded = t.photos.filter(p => p.tex);
+        return { n: t.photos.length, resident: loaded.length, pending: t.photos.filter(p => p.loading).length,
                  budget: t.photoBudget, onScreen: t.photos.filter(p => p.onScreen).length,
-                 loaded: t.photos.filter(p => p.tex).length, bad: t.photos.filter(p => p.bad).length,
-                 res: t.photos.filter(p => p.tex).map(p => p.i),
+                 loaded: loaded.length, bad: t.photos.filter(p => p.bad).length,
+                 res: loaded.map(p => p.i),
                  gate: +t.photoGate.toFixed(3), focus: t.focus, mix: +t.focusMix.toFixed(3) };
       },
       get pose() { return { yaw: t.yaw, pitch: t.pitch, distance: t.distance }; },
@@ -2870,11 +3214,13 @@ this._tick('blurV');
                  sx: +((t.renderW / 2 + (x / z) * t.pixelScale) * (t.cssW / t.renderW)).toFixed(1),
                  sy: +((t.renderH / 2 - (y / z) * t.pixelScale) * (t.cssH / t.renderH)).toFixed(1) };
       },
+      get iceMix() { return t.themeMix; },
       get spin() { return t.autoSpin; },
       get dragging() { return t.dragging; },
       resize: () => t.resize(),
       frame: (dt) => t.frame(dt),
       get fps() { return t.fps; },
+      get renderScale() { return t.renderScale; },
       get count() { return t.parts ? t.parts.count : 0; },
       get quality() { return t.quality; },
       setQuality: (q) => t.setQuality(q),

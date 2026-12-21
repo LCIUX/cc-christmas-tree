@@ -28,7 +28,29 @@ from backend.db.base import Database
 from backend.models.media import EncodedImage
 from backend.models.submission import (ADMIN_EXTRA_COLUMNS, MODERATION_ACTIONS,
                                        PUBLIC_COLUMNS, ModerationEventRow, Submission,
-                                       SubmissionRow, SubmissionStatus)
+                                       SubmissionRow, SubmissionStatus, WallLikeRow)
+
+
+async def wall_likes(database: Database, submission_id: int, token: str, liked: bool | None) -> dict:
+    """未指定 liked 时只读。写入按卡片串行，重复请求不重复计数。"""
+    async with database.transaction() as session:
+        visible = select(SubmissionRow.id).where(
+            SubmissionRow.id == submission_id, SubmissionRow.status == SubmissionStatus.APPROVED.value)
+        if liked is not None:
+            visible = visible.with_for_update()
+        if await session.scalar(visible) is None:
+            raise errors.NotFound("这条祝福不在墙上")
+        item = WallLikeRow.submission_id == submission_id
+        mine = WallLikeRow.token == token
+        if liked is True:
+            from sqlalchemy.dialects.postgresql import insert as pg_insert
+            await session.execute(pg_insert(WallLikeRow).values(
+                submission_id=submission_id, token=token).on_conflict_do_nothing())
+        elif liked is False:
+            await session.execute(sql_delete(WallLikeRow).where(item, mine))
+        count, own = (await session.execute(select(
+            func.count(), func.count().filter(mine)).where(item))).one()
+        return {"count": count, "liked": bool(own)}
 
 # 状态迁移 → 该记哪个动作。放在一张表里而不是 if/else，是为了让取值能逐字对上库里的
 # check 约束（test_layers 会去 information_schema 读实际约束来比）。

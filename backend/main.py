@@ -71,22 +71,13 @@ async def lifespan(app: FastAPI):
                 # + WinError 64，最后查明是**目标库不存在**：PG 发完那条 FATAL 就关连接，
                 # Windows 的事件循环来不及读，消息被吞成了"连接被半路关掉"。
                 # 所以提示的第一名是库名/建库，不是 TLS。
-                logger.exception(
-                    "启动时迁移失败。DSN=%s DB_SSL=%r。"
-                    "第一步先用 psql 直接问一次这块库在不在："
-                    "psql -h 主机 -p 端口 -U postgres -d 库名——它能报出 asyncpg 在 Windows 上"
-                    "看不见的那条 FATAL（例如「数据库 mytree 不存在」）。"
-                    "本地开发跑 main.py 会自动把缺的库建出来（它先连维护库 postgres 问 pg_database，"
-                    "不靠解读错误文本）。库明确存在却还连不上时，再跑 python dev/dbcheck.py："
-                    "它打印服务器对 SSLRequest 的回答、明文启动包收不收、每种 TLS 模式的结果，"
-                    "以及 psycopg3 的对照。",
-                    _masked_dsn(s.database_url), s.db_ssl or "(没写，交给 asyncpg)")
+                logger.error(
+                    "[数据库] 迁移失败，检查库名和连接配置，运行 python dev/dbcheck.py 排查。DSN=%s",
+                    _masked_dsn(s.database_url))
                 raise
-            logger.info("迁移：%s", ", ".join(applied) if applied else "无待执行")
+            if applied:
+                logger.info("[数据库] 已执行迁移 %s", ", ".join(applied))
     await storage.ensure(s.media_dir)
-    logger.info("祝福墙后端 %s 就绪｜data=%s｜admin=%s｜配额 %s/%s 条每天",
-                __version__, s.data_dir, "on" if s.admin_token else "OFF",
-                s.rate_ip_day, s.rate_global_day)
     try:
         yield
     finally:

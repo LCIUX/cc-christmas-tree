@@ -5,11 +5,11 @@
        POST /api/uploads   multipart（image 必填、nickname 选填）→ 201 当场公开
        POST /api/texts     JSON    （text 必填、nickname 选填）→ 201 当场公开
    错误一律是 {"error":{"code","message","detail"}}，所以提示直接抄服务端那句话
-   （"图片太小了，最短边至少要 128px" 这种）——它比前端猜的准，也不会有两套文案。
+   （"图片无法解码" 这种）——它比前端猜的准，也不会有两套文案。
    限额不在这里写死：GET /api 的 limits 里有 max_upload_bytes / text_max_len /
    nickname_max_len，读到之前先用 input 上的保守 maxlength 兜着。
    地址同源部署用默认 /api；本地前后端分开跑时在 content.js 写 apiBase，
-   或临时用 ?api=http://127.0.0.1:8080/api 覆盖。
+   或临时用 ?api=http://127.0.0.1:8000/api 覆盖。
    =========================================================================== */
 (function uploadUI(){
   const upl = document.getElementById('upl'), panel = document.getElementById('upanel');
@@ -64,9 +64,7 @@
     if (window.glassSync) window.glassSync(panel);    // 框的高度变了会带动**弹窗外壳**变高，位移图跟着重算
   };
   const bad = (msg) => { say(msg, 'tone-bad'); };
-  const mb = (n) => Math.max(1, Math.round(n / 1048576));
-  /* 进度没有单独的条了——回显在按钮自己身上：42% / 97% / 正在传… / 已送出。
-     按钮宽度用 min-width 钉住（见 CSS），所以数字变化不会把弹窗拽得一跳一跳。 */
+  // 百分比仅表示请求体已发送的字节比例，提交结果以服务端回执为准。
   let label = '送出';
   const prog = (txt) => { if (txt != null) label = txt; sendTxt.textContent = label; };
 
@@ -139,55 +137,88 @@
 
   /* ---- 两个选项 ---- */
   const photo = $('u-photo'), text = $('u-text');
-  photo.addEventListener('click', () => { fileEl.value = ''; fileEl.click(); });
+  photo.addEventListener('click', () => { fileEl.value = ''; beginPhotoPicker(); fileEl.click(); });
+  fileEl.addEventListener('cancel', () => {
+    finishPhotoPicker();
+    if (navigator.userActivation?.isActive) restoreUploadFullscreen();
+  });
   text.addEventListener('click', () => { showForm('text'); bodyEl.focus(); });
   [photo, text].forEach((el) => el.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); el.click(); }
   }));
   back.addEventListener('click', () => { if (!busy) showMenu(); });
   /* ---- 选图：先本地看一眼再送，取消选择就退回菜单 ---- */
-  fileEl.addEventListener('change', () => {
-    const f = fileEl.files && fileEl.files[0];
-    if (!f){ if (!picked) showMenu(); return; }
-    if (!/^image\//.test(f.type || '')) { showForm('image'); bad('这好像不是图片文件'); return; }
-    if (limits && limits.max_upload_bytes && f.size > limits.max_upload_bytes) {
-      showForm('image'); bad('这张 ' + Math.round(f.size / 1048576) + ' MB，超过 '
-        + mb(limits.max_upload_bytes) + ' MB 上限，换一张小一点的'); return;
+  async function preparePhoto(file){
+    const maxBytes = limits?.max_upload_bytes || 12 * 1024 * 1024;
+    const maxPixels = limits?.image_max_pixels || 40000000;
+    const side = limits?.image_max_side || 1920;
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    try {
+      await new Promise((resolve, reject) => {
+        img.onload = resolve;
+        img.onerror = () => reject(new Error('手机无法读取这张照片，请换成 JPG 或 PNG'));
+        img.src = url;
+      });
+      const w = img.naturalWidth, h = img.naturalHeight;
+      const convert = file.size > maxBytes || w*h > maxPixels ||
+        /^image\/hei[cf]/i.test(file.type);
+      if (!convert && Math.max(w,h) <= 1200) return {upload:file, preview:file};
+      const canvas = document.createElement('canvas');
+      const scale = Math.min(1, (convert ? Math.min(side, Math.sqrt(maxPixels)) : 1200) / Math.max(w,h));
+      canvas.width = Math.max(1, Math.round(w * scale));
+      canvas.height = Math.max(1, Math.round(h * scale));
+      const ctx = canvas.getContext('2d');
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const encode = (mime, q) => new Promise(resolve => canvas.toBlob(resolve, mime, q));
+      let blob = await encode('image/webp', convert ? .95 : .85);
+      if (!convert) return {upload:file, preview:blob || file};
+      if (!blob || blob.size > maxBytes) {
+        ctx.globalCompositeOperation = 'destination-over';
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        blob = await encode('image/jpeg', .92);
+      }
+      if (!blob || blob.size > maxBytes) throw new Error('照片处理失败，请换一张照片');
+      const ext = blob.type === 'image/png' ? 'png' : blob.type === 'image/webp' ? 'webp' : 'jpg';
+      return {upload:new File([blob], 'photo.' + ext, {type:blob.type}), preview:blob};
+    } finally {
+      URL.revokeObjectURL(url);
     }
-    picked = f;                                       // 上传仍然发**原文件**，下面动的只是显示源
-    if (shotUrl) URL.revokeObjectURL(shotUrl);
-    shotUrl = URL.createObjectURL(f);                 // 先立刻见图，压缩在后台补
-    shotImg.src = shotUrl; shot.classList.add('on');
+  }
+
+  fileEl.addEventListener('change', async () => {
+    finishPhotoPicker();
+    if (navigator.userActivation?.isActive) restoreUploadFullscreen();
+    const f = fileEl.files?.[0];
+    if (!f) return;
+    dropShot();
     showForm('image');
-    /* 手机原图常见 3000×4000：解码位图 ~40MB，而这张预览嵌在玻璃里、每帧都要重采样一遍
-       （Chromium GPU 文档原话：带宽受限的平台上位图纹理上传是非平凡的瓶颈）。
-       所以后台再压一张长边 ≤1200 的换上——显示尺寸本来就只有 ~320px，肉眼看不出差别。
-       本来就更小就不动（以免反被放大）；createImageBitmap 的 rotate 默认 from-image，EXIF 方向不变；
-       png/webp 保持原格式；任何一步失败都保留上面那张原图预览。**上传内容一个字没改**。 */
-    if (window.createImageBitmap && HTMLCanvasElement.prototype.toBlob){
-      const src = f, mime = /^image\/(png|webp)$/.test(f.type || '') ? f.type : 'image/jpeg';
-      Promise.resolve(createImageBitmap(f)).then((bmp) => {
-        const k = Math.min(1, 1200 / Math.max(bmp.width, bmp.height));
-        if (k >= 1){ bmp.close(); return; }
-        const box = document.createElement('canvas');
-        box.width = Math.round(bmp.width * k); box.height = Math.round(bmp.height * k);
-        box.getContext('2d').drawImage(bmp, 0, 0, box.width, box.height);
-        bmp.close();
-        box.toBlob((bl) => {
-          if (!bl || picked !== src) return;          // 期间换过图/已送出就别再动画面
-          const old = shotUrl;
-          shotUrl = URL.createObjectURL(bl);
-          shotImg.src = shotUrl;
-          if (old) URL.revokeObjectURL(old);
-        }, mime, 0.86);
-      }).catch(() => {});
+    if (!/^image\//i.test(f.type) || f.type === 'image/svg+xml') {
+      bad('请选择照片文件'); return;
+    }
+    busy = true;
+    send.disabled = true;
+    prog('处理中…');
+    try {
+      const {upload, preview} = await preparePhoto(f);
+      picked = upload;
+      shotUrl = URL.createObjectURL(preview);
+      shotImg.src = shotUrl;
+      shot.classList.add('on');
+    } catch (err) {
+      bad(err.message || '无法处理照片，请换一张试试');
+    } finally {
+      busy = false;
+      send.disabled = false;
+      prog('送出');
     }
   });
 
-
   /* ---- 限额：服务端给了正数才套 maxlength，给 0（不限）就主动摘掉 ----
      摘而不是"什么都不做"，是因为这一屏的 HTML 可能被缓存成带 maxlength="300" 的旧版；
-     真值只由后端说了算。max_upload_bytes 那条本来就在下面按 MB 显示，逻辑不变。 */
+     真值只由后端说了算。 */
   function readLimits(){
     if (limits) return;
     fetch(API, { headers:{ accept:'application/json' } })
@@ -208,9 +239,14 @@
       x.open('POST', API + path, true);
       x.timeout = 90000;                 // 90 秒没回话就算失败：不能让人对着进度条干等
       if (json) x.setRequestHeader('Content-Type', 'application/json');
-      x.upload.addEventListener('progress', (e) => {
-        if (e.lengthComputable) prog(Math.round(e.loaded / e.total * 97) + '%');   // 97：等服务端回话才算满格
-      });
+      if (!json) {
+        x.upload.addEventListener('progress', e => {
+          if (e.lengthComputable && e.total > 0) {
+            prog(e.loaded >= e.total ? '即将展示' : Math.floor(100 * e.loaded / e.total) + '%');
+          } else prog('上传中');
+        });
+        x.upload.addEventListener('load', () => prog('即将展示'));
+      }
       x.addEventListener('load', () => {
         let j = null; try { j = JSON.parse(x.responseText); } catch(_){}
         if (x.status >= 200 && x.status < 300) resolve(j || {}); else reject(apiErr(x, j));
@@ -244,18 +280,17 @@
       path = '/texts'; json = true; data = JSON.stringify({ text:t });
       sent = t;              // [v2.86] 送出去的那句要留着，稍后 announce 用（t 是块内的，出了 else 就没了）
     }
-    busy = true; send.disabled = true; prog('4%'); say('正在传……');
+    // 在本次点击内收起键盘并恢复全屏，不等网络回执。
+    if (!isImg) bodyEl.blur();
+    restoreUploadFullscreen();
+    busy = true; send.disabled = true; prog(isImg ? '上传中' : '发送中'); say('正在传……');
     try {
       const j = await sendReq(path, data, json);
-      prog('97%');
       const d = j && j.data;
       if (!d?.id) throw new Error('没有收到有效的提交回执，请稍后确认');
       if (d.immediately_visible){
         if (isImg) {
-          fetch(API + '/submissions/' + d.id, { headers:{accept:'application/json'}, cache:'no-store' })
-            .then(r => r.ok ? r.json() : null)
-            .then(j => ROTA.announce(guestPhoto(j?.data)))
-            .catch(() => {});
+          ROTA.receive(d).catch(() => {}); // 已保存，展示区的同步失败不会要求用户再次上传
         } else {
           TXW.announce({ id:d.id, text:sent, date:String(d.created_at || '').slice(0,10).replace(/-/g,'.') });
         }

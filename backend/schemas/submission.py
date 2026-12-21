@@ -80,6 +80,7 @@ class Receipt(BaseModel):
     location: str = Field(..., description="这条的公开地址，前端可以直接跳或再取一次")
     message: str
     queue: QueueNotice | None = None
+    submission: SubmissionPublic | None = Field(None, description="仅已公开的图片附带公开视图")
 
 
 class ReceiptResponse(BaseModel):
@@ -89,6 +90,11 @@ class ReceiptResponse(BaseModel):
 class RejectIn(BaseModel):
     reason: str | None = Field(None, max_length=200,
                                description="给以后的自己看的备注，不展示给提交者")
+
+
+class WallLikeIn(BaseModel):
+    token: str = Field(pattern=r"^[0-9a-f]{32}$")
+    liked: bool | None = Field(default=None, strict=True)
 
 
 class TextIn(BaseModel):

@@ -3,7 +3,17 @@
    页面仅剩的一处文字：左上角标。六屏的 fillContent()/esc()/两级图片加载随正文删除。
    =========================================================================== */
 function fillChrome(){
-  $('#corner').textContent = X.corner || 'Merry Christmas';
+  const corner = $('#corner');
+  const greeting = X.corner || 'Merry Christmas';
+  const split = greeting.indexOf(' ');
+  if (split < 0) {
+    corner.textContent = greeting;
+    return;
+  }
+  const rest = document.createElement('span');
+  rest.className = 'blush';
+  rest.textContent = greeting.slice(split + 1);
+  corner.replaceChildren(greeting.slice(0, split + 1), rest);
 }
 
 /* ---------- §5.1 字体就绪门控：拼字采样必须等字体 ---------- */
@@ -11,7 +21,7 @@ function loadFonts(){
   const done = [];
   if (window.FontFace){
     try{
-      const f = new FontFace('XMasTitle','url(assets/fonts/xmas-title.woff2)');
+      const f = new FontFace('XMasTitle','url(assets/fonts/xmas-title.woff2?v=2.89)');
       done.push(f.load().then(ff=>{ document.fonts.add(ff); wordFontReady = true; }).catch(()=>{}));
     }catch(_){}
     try{
@@ -57,7 +67,6 @@ tryGL();          // 必须在 resize/各 const 都就位之后再起（afterGL 
 loadFonts().then(()=>{
   const grow = INTRO_MODE === 'grow' && !reduce && !MODE.hold;
   if (grow) goGrow(); else goDirect();      // ← 打开就是这张画面（grow 时先螺旋长出来）
-  armGestureUnlock();
   if (MODE.hold){ prepareText(); preparePhotos(); }      // ?morph= 取证：直接备好字和照片
   else {
     /* [v2.73] 照片**提前到开场期**就装：原来要等生长动画播完（GROW_MS+400 ≈ 4.6 秒）才开始，

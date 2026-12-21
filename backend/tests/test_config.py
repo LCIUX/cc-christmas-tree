@@ -32,8 +32,13 @@ UNIX_DIR = "postgresql://postgres:@/mytree?host=/var/run/postgresql"    # pgserv
 
 @pytest.fixture(autouse=True)
 def _clean_db_ssl(monkeypatch):
-    """`sqlalchemy_url` 会直接读 DB_SSL，测试必须从干净状态出发（monkeypatch 自动还原）。"""
+    """环境变量由 monkeypatch 还原，快照缓存也要独立于测试执行顺序。"""
+    from backend.core import config
+
     monkeypatch.delenv("DB_SSL", raising=False)
+    config.reset_cache()
+    yield
+    config.reset_cache()
 
 
 def test_默认不动驱动的_tls_行为():

@@ -27,6 +27,7 @@ from pathlib import Path
 
 from backend import __version__
 from backend.core import config, envfile
+from backend.core.logging_config import SERVER_CONFIG, configure_console
 from backend.db.base import Database
 from backend.services import media as media_service
 from backend.services import moderation
@@ -55,20 +56,20 @@ def _settings(require_db: bool = True) -> config.Settings:
     return s
 
 
-async def _with_db(fn):
+async def _with_db(fn, *, auto_migrate=True):
     s = _settings()
     database = Database.from_settings(s)
     await database.open()
     try:
-        if s.auto_migrate:
+        if auto_migrate and s.auto_migrate:
             await database.migrate()
         return await fn(database, s)
     finally:
         await database.close()
 
 
-def _run(fn) -> None:
-    sys.exit(asyncio.run(_with_db(fn)))
+def _run(fn, *, auto_migrate=True) -> None:
+    sys.exit(asyncio.run(_with_db(fn, auto_migrate=auto_migrate)))
 
 
 # ---------------- 子命令 ----------------
@@ -89,20 +90,21 @@ def cmd_check(_: argparse.Namespace) -> None:
 def cmd_migrate(_: argparse.Namespace) -> None:
     async def run(db, s):
         applied = await db.migrate()
-        print("已执行：" + (", ".join(applied) if applied else "（没有待执行的迁移）"))
-        print("数据库版本：", await db.server_version())
-        print("连通性：", "ok" if await db.ping() else "FAIL")
-    _run(run)
+        logging.getLogger("giftwall.cli").info(
+            "[数据库] %s，版本 %s，连接%s",
+            "已执行迁移 " + ", ".join(applied) if applied else "无待执行迁移",
+            await db.server_version(), "正常" if await db.ping() else "失败")
+    _run(run, auto_migrate=False)
 
 
 def cmd_serve(args: argparse.Namespace) -> None:
     import uvicorn
     s = _settings()
     host = args.host or os.environ.get("HOST", "127.0.0.1")
-    port = args.port or int(os.environ.get("PORT", "8080"))
+    port = args.port or int(os.environ.get("PORT", "8000"))
     reload_ = args.reload or os.environ.get("DEV_RELOAD", "0") == "1"
-    print(f"监听 http://{host}:{port}｜文档 /api/docs｜数据 {s.data_dir}")
-    uvicorn.run("backend.main:app", host=host, port=port, reload=reload_, log_level="info")
+    logging.getLogger("giftwall.cli").info("[启动] http://%s:%s/api/docs  数据目录 %s", host, port, s.data_dir)
+    uvicorn.run("backend.main:app", host=host, port=port, reload=reload_, log_config=str(SERVER_CONFIG))
 
 
 def cmd_stats(_: argparse.Namespace) -> None:
@@ -229,7 +231,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> None:
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    configure_console()
     load_env_file()
     args = build_parser().parse_args(argv)
     args.func(args)

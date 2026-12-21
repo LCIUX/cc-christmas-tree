@@ -6,7 +6,7 @@
 # What it does:
 #   1. picks a Python that pgserver supports (3.9-3.12, 64-bit) and creates .venv
 #   2. pip install -r backend\requirements.txt + pgserver   (skipped when unchanged)
-#   3. runs main.py --open  (embedded PostgreSQL, uvicorn on :8080, site on :8765)
+#   3. runs main.py --open  (embedded PostgreSQL, uvicorn on :8000, site on :8765)
 #
 # In PyCharm you can skip this script: point the project interpreter at .venv and run
 # main.py. To pass flags, call it with the venv python directly, e.g.

@@ -4,6 +4,21 @@ import pytest
 import main as launcher
 
 
+@pytest.mark.parametrize("physical, expected", [
+    (b"192.168.31.246\r\n", "192.168.31.246"),
+    (b"", "10.0.0.2"),
+])
+def test_phone_address_prefers_physical_adapter(monkeypatch, physical, expected):
+    from unittest.mock import MagicMock
+
+    route = MagicMock()
+    route.__enter__.return_value.getsockname.return_value = ("10.0.0.2", 1234)
+    monkeypatch.setattr(launcher.sys, "platform", "win32")
+    monkeypatch.setattr(launcher.subprocess, "check_output", lambda *a, **kw: physical)
+    monkeypatch.setattr(launcher.socket, "socket", lambda *a: route)
+    assert launcher.lan_ip() == expected
+
+
 @pytest.fixture
 def local(tmp_path, monkeypatch):
     monkeypatch.setattr(launcher, "ROOT", tmp_path)
@@ -45,7 +60,7 @@ def test_reset_refuses_external_custom_and_running(local, monkeypatch):
             launcher.reset_local({}, d, m, [])
     monkeypatch.setattr(launcher, "port_free", lambda port: False)
     with pytest.raises(ValueError):
-        launcher.reset_local({}, db, data, [8080])
+        launcher.reset_local({}, db, data, [8000])
     (db / "postmaster.pid").touch()
     with pytest.raises(ValueError):
         launcher.reset_local({}, db, data, [])

@@ -146,10 +146,10 @@ class Settings:
 
     # ---- 上传约束 ----
     max_upload_bytes: int = 12 * 1024 * 1024
-    image_max_side: int = 1600
-    image_min_side: int = 128
+    image_max_side: int = 1920
+    image_min_side: int = 1
     image_max_pixels: int = 40_000_000
-    webp_quality: int = 78
+    webp_quality: int = 85
     thumb_max_side: int = 480
     # 0 = 不限长（2026-12-11 用户："不需要设置上限"）。DB 里 body 是 Text，本来就没列宽限制；
     # 最外层还剩 nginx 的 client_max_body_size 14m 兜着，不至于让人拿几 MB 的字符串灌库。
@@ -170,7 +170,7 @@ class Settings:
     cors_origins: str = ""
     public_base_url: str = ""
     preview_ttl: int = 900
-    site_name: str = "tingting-giftwall"
+    site_name: str = "christmas-giftwall"
 
     def __post_init__(self) -> None:
         self.media_dir = os.path.join(self.data_dir, "media")
@@ -197,10 +197,10 @@ def load_settings() -> Settings:
         require_approval=_bool("REQUIRE_APPROVAL", False),
         admin_token=os.environ.get("ADMIN_TOKEN", "").strip(),
         max_upload_bytes=_int("MAX_UPLOAD_BYTES", 12 * 1024 * 1024),
-        image_max_side=_int("IMAGE_MAX_SIDE", 1600),
-        image_min_side=_int("IMAGE_MIN_SIDE", 128),
+        image_max_side=_int("IMAGE_MAX_SIDE", 1920),
+        image_min_side=_int("IMAGE_MIN_SIDE", 1),
         image_max_pixels=_int("IMAGE_MAX_PIXELS", 40_000_000),
-        webp_quality=_int("WEBP_QUALITY", 78),
+        webp_quality=_int("WEBP_QUALITY", 85),
         thumb_max_side=_int("THUMB_MAX_SIDE", 480),
         text_max_len=_int("TEXT_MAX_LEN", 0),
         nickname_max_len=_int("NICKNAME_MAX_LEN", 32),
@@ -210,7 +210,7 @@ def load_settings() -> Settings:
         cors_origins=os.environ.get("CORS_ORIGINS", "").strip(),
         public_base_url=os.environ.get("PUBLIC_BASE_URL", "").strip(),
         preview_ttl=_int("PREVIEW_TTL", 900),
-        site_name=os.environ.get("SITE_NAME", "tingting-giftwall").strip(),
+        site_name=os.environ.get("SITE_NAME", "christmas-giftwall").strip(),
     )
     if s.pool_max_size < s.pool_min_size:
         raise RuntimeError("POOL_MAX_SIZE 不能小于 POOL_MIN_SIZE")

@@ -23,7 +23,7 @@ var KB = false;
 function resize(force){
   if (KB && !force) return;   // 键盘期间冻结；force 只给"屏幕真的转了"这类必须重算的场合
   const sp0 = SPLIT; SPLIT = detectSplit();      // [v2.5] 分栏判定跟着设备状态走（TDZ：SPLIT 是下面的 let，第一次 resize 在 1400 行之后才跑）
-  if (sp0 !== SPLIT && Q0('gldebug') !== null && console.warn) console.warn('[tingting] 分栏开关变了：' + sp0 + ' → ' + SPLIT);
+  if (sp0 !== SPLIT && Q0('gldebug') !== null && console.warn) console.warn('[christmas] 分栏开关变了：' + sp0 + ' → ' + SPLIT);
   DPR = Math.min(2, window.devicePixelRatio||1);
   /* v2.0：不滚动了，高度必须由 visualViewport 量——iOS 微信地址栏收放时 innerHeight 会滞后，
      而 100vh 更是把"键盘/工具栏"那一段算进去，导致底部引导语被顶到横条下面。 */
@@ -32,7 +32,8 @@ function resize(force){
   const h0 = Math.max(1, Math.round((vv && vv.height) || window.innerHeight));
   /* [v2.8] CSS 旋转兜底只在"物理视口还是竖的"时成立：真机转成横的后自动退场，
      让媒体查询/原生横屏排版接管。 */
-  if (ROT.on && w0 > h0){ ROT.on = false; de.classList.remove('rotl'); syncRotBtn(); }
+  ROT.on = ROT.land && w0 < h0;
+  de.classList.toggle('rotl', ROT.on);
   if (ROT.on){ document.body.style.width = h0+'px'; document.body.style.height = w0+'px'; }
   else { document.body.style.width = ''; document.body.style.height = ''; }
   W = ROT.on ? h0 : w0;
@@ -224,6 +225,7 @@ const SM = { state:'idle', stageStart:0 };      // idle → grow → ready
 function goDirect(){
   SM.state = 'ready'; SM.stageStart = performance.now();
   document.getElementById('corner').classList.add('on');
+  scheduleRotateHint();
 }
 /* ---------- 开场：树自底向上螺旋生长，同时相机绕树转一整圈后落回定标机位 ----------
    生长本身是着色器里现成的那套（u_intro：底座盘先铺开 → 粒子按高度自下而上显现并带螺旋
@@ -242,6 +244,7 @@ function finishGrow(now){
   SM.state = 'ready'; SM.stageStart = now || performance.now(); growP = 1;
   if (GL) { GL.setIntro(1); if (GL.setIntroYaw) GL.setIntroYaw(0); }
   document.getElementById('corner').classList.add('on');
+  scheduleRotateHint();
 }
 function growTick(now){
   if (SM.state !== 'grow') { growP = 1; return; }
@@ -280,7 +283,7 @@ const INTRO_MODE = String(Q0('mode') || X.intro?.mode || 'grow').toLowerCase() =
 let GL = null;
 let glTries = 0, glTimer = null, glGaveUp = false;
 const GL_RETRY_MS = [300, 900, 2200, 5000, 11000];    // 五档退避；耗尽才落到提示条
-const GL_NEED = ['nudge','zoomBy','setDragging','pulse','pick','orbitOff','setScatter','setMorphTargets','swapPhoto','setFocusReady'];
+const GL_NEED = ['nudge','zoomBy','setDragging','pulse','pick','orbitOff','setScatter','setMorphTargets','swapPhoto','setFocusReady','resetIntro'];
 
 function glMsg(text){
   let el = document.getElementById('glmsg');
@@ -393,9 +396,7 @@ function loop(now){
   let dtr = (now-last)/1000; last = now;
   if (!(dtr > 0)) dtr = 0;                       // 回前台首帧时间戳可能倒挂，负数不能进 dt
   if (dtr > dtMax) dtMax = dtr;                  // 卡顿探针（__dbg 里 dtMax 接近 1s = 掉帧严重）
-  let dt = dtr;
-  if (dt>0.05) dt = 0.05;                        // 掉帧不失真
-  acc += dt; frames++;
+  acc += dtr; frames++;
   if (acc>1){ fps = frames/acc; acc=0; frames=0; }
   growTick(now);
   morphTick(Math.min(0.25, dtr));               // 开合按**真实时间**走（掉帧时不要变慢动作）
@@ -405,7 +406,7 @@ function loop(now){
   overlayDrawn = !!GL && GL.focus >= 0;
   if (GL) {
     if (overlayDrawn) GL.setFocusReady(!!focusImg(GL.focus));
-    glTick(now, dt);
+    glTick(now, dtr); // 渲染器分别限制粒子步长和自转、主题时钟的步长
   }
   if (overlayDrawn) drawFocusOverlay();
 
@@ -414,7 +415,7 @@ function loop(now){
      那些字段一并去掉；gl/tries 现在才是"有没有画面"的第一判据。 */
   if (now - dbgAt > 250) { dbgAt = now; window.__dbg = (()=>{
     return {state:SM.state, gl:!!GL, tries:glTries, gaveUp:glGaveUp, mode:INTRO_MODE,
-            fps:Math.round(fps), dtMax:+dtMax.toFixed(3), quality:GL?GL.quality:null,
+            fps:Math.round(fps), dtMax:+dtMax.toFixed(3), quality:GL?GL.quality:null, renderScale:GL?.renderScale,
             vw:Math.round(innerWidth), vh:Math.round(innerHeight), SW:+(G.SW||0).toFixed(1),
             /* 轨道与脉冲取证：pose=画面，tgt=意图，两者之差就是阻尼欠账 */
             pose: (GL && GL.pose)
@@ -456,7 +457,7 @@ let pinchBase = 0;
 function onDrag(dx, dy, touch){ if (GL && GL.nudge) GL.nudge(dx, dy, touch, false); }
 function onZoom(delta, kind){ if (GL && GL.zoomBy) GL.zoomBy(delta, kind); }   // 源项目：pinch 传 (lastDist-d)、wheel 传 deltaY，都是"正=推远"
 let lastPulse = null;                    // {gl, hit, x, y}：__dbg 里能看到"这一下打没打到树"
-/* ---------- v2.1：点树 → 整棵树散成星云 → 星云里凝出「听听，圣诞快乐呀」→ 再点收回 ----------
+/* ---------- v2.1：点树 → 整棵树散成星云 → 星云里凝出「圣诞快乐」→ 再点收回 ----------
    一条 phase 0↔1 双向驱动，scatter 与 text 都从它派生：
      scatter = phase 的前段，text = phase 的后段
    所以**展开时**是"先炸开、后成字"，**收回时**自动变成"字先散、树再合"——
@@ -465,7 +466,7 @@ let lastPulse = null;                    // {gl, hit, x, y}：__dbg 里能看到
    [v2.14] 第二页不再停在"字还没起"的相位——一路走到 phase 1，照片海里就把字凝出来（居中）；
    第三页相对第二页只多两件事：机位横移把字送去左边、照片墙接棒浮动的照片海。
    手机竖屏没有第三页：第二页就是最后一页，点照片全屏、点字回树。回树仍然一步到底。 */
-const MX = Array.isArray(X.morphText) ? X.morphText : String(X.morphText || '听听，圣诞快乐呀').split('\n');
+const MX = Array.isArray(X.morphText) ? X.morphText : String(X.morphText || '圣诞快乐').split('\n');
 const MOPT = X.morph || {};
 const MORPH_FIX = Q0('morph');
 const Q_DOLLY = Q0('dolly') !== null ? cl(parseFloat(Q.get('dolly'))||0, -1, 1) : null;
@@ -512,7 +513,7 @@ function morphTick(dt){
   const isFocus = !!GL && GL.focus >= 0;
   /* [v2.14] 手机竖屏：没有第三页，点照片是"全屏看一张"，不分栏、不横移，字直接淡出让位 */
   const portPhone = SPLIT && !LAND;
-  const wantPan = (SPLIT && !portPhone && isFocus) ? 1 : 0;
+  const wantPan = (!portPhone && isFocus) ? 1 : 0;
   MODE.pan += (wantPan - MODE.pan) * Math.min(1, dt * 4.0);
   /* [v2.9] 桌面文字态：左 2/5 是字，右 3/5 是照片墙（原生移植 React Bits DriftWall）。
      墙只在桌面、字已成形、且没在放大某张照片时出场；手机分栏继续走上面的 pan 逻辑。
@@ -542,35 +543,19 @@ function morphTick(dt){
      不是挪 u_textCenter——挪字会把字推出视轴，实测压成两条横杠。照片挂在相机上，
      所以 photoPan 直接就是"从屏幕中心往右多少个半屏宽"。 */
   if (GL){
-    /* 分栏时盒子/落点每帧照 splitBox 的判定推给 GL；不分栏（桌面）仍走 v2.3 的居中 0.92×0.70，
-       不能让 splitBox 的默认 ar 把桌面卡片也一起改小了。 */
-    /* 不分栏（桌面）也要给 panY：高清层的落点是 H*0.44（下面留一条给日期与引导语），
-       而 GL 的放大照片默认落在视轴正中——不给偏移的话，mix 到 0.995 换层那一帧会往上跳 46px。
-       panY = 1 - 2y/H（u 轴朝上、css y 朝下）。 */
-    const lb = portPhone ? { bw:0.98, bh:0.96, panX:0, panY:0 }      // [v2.14] 竖屏点照片 = 铺满整屏
-                 : SPLIT ? splitBox(focusAR()) : { bw:0.92, bh:0.70, panX:0, panY:1 - 2 * 0.44 };
-    const sp = SPLIT ? SPLITP() : { dolly:0 };
-    /* [v2.16] 信在 prepareText 里就按"目标版面"一次排好（桌面/横屏 0.30W、竖屏 0.86W），
-       进出第三页只横移机位、不再缩放：缩放会改点密度观感（v2.15 刚把"放大变糊"修掉，
-       这里再乘系数等于把糊请回来）。旧的 wallFx/300px 封顶是给两行短字用的，信不需要。 */
-    GL.setDolly(SPLIT ? Math.max(sp.dolly * MODE.pan, 0.62 * wallP) : 0.62 * wallP);   // [v2.18] 0.65→0.62：桌面字左缘别贴出画
+    // 左侧留给祝福，WebGL 和高清层共用照片的落点。
+    const lb = portPhone ? { bw:.98, bh:.96, panX:0, panY:0 } : splitBox(focusAR());
+    const dolly = SPLIT ? SPLITP().dolly : .58;
+    GL.setDolly(Math.max(dolly * MODE.pan, .62 * wallP));
     GL.setPhotoPan((Q_PPHOTO !== null ? Q_PPHOTO : lb.panX) * MODE.pan);
-    /* 分栏的落点是"随着面板滑过去"的，所以乘 MODE.pan；桌面那 0.12 是常驻偏移，
-       乘上 pan（=0）就等于没乘，换层那一帧照样跳 46px——别把两边共用一条缓动。 */
-    GL.setPhotoPanY(lb.panY * (SPLIT ? MODE.pan : 1));    // [v2.6] 横图落到字带上方，需要竖向落点
+    GL.setPhotoPanY(lb.panY * MODE.pan);
     GL.setFocusBox(lb.bw, lb.bh);                         //       和高清层同一个盒子
     GL.setTextScale(1); }     // [v2.16] 字号由 letterFit 一次定好，第三页只横移机位
   if (Q_DOLLY !== null && GL) GL.setDolly(Q_DOLLY);      // ?dolly=0.22 强制机位横移，取证/调参用
   if (Q_PPHOTO !== null && GL) GL.setPhotoPan(Q_PPHOTO);  // ?ppan=0.44 强制放大照片的横向位置
   if (GL){
     GL.setScatter(smooth(sc));
-    /* [v2.1] 放大某张照片时把字淡到只剩一成：
-       字是粒子加法混合画在照片之上的，不淡掉就会"照片上压着一层发光的字"，两件都看不清 */
-    /* 竖屏：放大照片时字几乎退净（画面只有一个主角）。
-       横屏：字只是挪到左边，不该退——分栏的意思就是"话和照片同时看得见"。 */
-    /* 分栏时一字不退：退到 0.84 都会让 mix 残留星云位移、字形直接散架（实测亮粒子少 38%）。
-       不分栏（桌面）才让字淡掉，画面只留一个主角。 */
-    const dim = 1 - (SPLIT && !portPhone ? 0 : 0.96) * cl(GL.focusMix || 0, 0, 1);
+    const dim = portPhone ? 1 - .96 * cl(GL.focusMix || 0, 0, 1) : 1;
     GL.setTextAmount(smooth(tx) * dim);
     GL.setTextTwist(Math.sin(MODE.phase*Math.PI)*1.0);
   }

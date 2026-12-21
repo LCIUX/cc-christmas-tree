@@ -11,7 +11,7 @@
         的底色，看起来就是"放着放着一块突然黑了"）；
      3) 瓦片可点：点在右边放大展示（#wfocus），点在字上才回树。
    [v2.19] 最右一列恢复可见：4 列按屏幕横向带（31.5%→99.5%）精确等分，基准倾角收到 2°，
-     右缘遮罩只在最后 1% 溶边；X.wallPin 可把指定照片钉进某列（p01 钉第二列）。
+     右缘遮罩只在最后 1% 溶边。
    =========================================================================== */
 /* [v2.19] 墙在屏幕上占的横向带（W 的比例）：左缘叠着字带右半，右缘留 0.5% 给遮罩溶边。
    4 列在这条带里等分；CSS 的 .plane left / perspective-origin 取带中心 65.5%。 */
@@ -118,17 +118,38 @@ function refreshWall(){
   if (!WALL.focus) wallBuild(true);
 }
 
-// 在一圈轨道里均匀预留访客图的位置，剩余位置按原顺序填入原片和文字卡。
-function weavePhotos(base, guests, first){
-  if (!guests.length) return base;
-  const total = base.length + guests.length;
-  const result = new Array(total);
-  guests.forEach((item, i) => {
-    result[(first + Math.floor(i * total / guests.length)) % total] = item;
+// 每次打开页面从空墙开始。重建时保留已有卡片的顺序，只给新增内容抽签。
+function wallColumns(groups, columns, previous){
+  const key = it => it.key || it.src;
+  const pending = new Map(groups.flat().map(it => [key(it), it]));
+  const cols = Array.from({length:columns}, (_, c) => {
+    const kept = [];
+    for (const old of previous[c] || []){
+      const id = key(old);
+      if (pending.has(id)){
+        kept.push(pending.get(id));
+        pending.delete(id);
+      }
+    }
+    return kept;
   });
-  let j = 0;
-  for (let i = 0; i < total; i++) if (!result[i]) result[i] = base[j++];
-  return result;
+  for (const group of groups){
+    const ids = new Set(group.map(key));
+    const counts = cols.map(col => col.filter(it => ids.has(key(it))).length);
+    // 同类数量优先均分，再选总数较少的列，平局随机。
+    for (const it of group){
+      if (!pending.delete(key(it))) continue;
+      const min = Math.min(...counts);
+      const choices = counts.map((_, c) => c).filter(c => counts[c] === min);
+      const shortest = Math.min(...choices.map(c => cols[c].length));
+      const ties = choices.filter(c => cols[c].length === shortest);
+      const c = ties[Math.floor(Math.random() * ties.length)];
+      const col = cols[c];
+      col.splice(Math.floor(Math.random() * (col.length + 1)), 0, it);
+      counts[c]++;
+    }
+  }
+  return cols;
 }
 
 function wallBuild(force){
@@ -150,61 +171,17 @@ function wallBuild(force){
   const need = wallH * 1.8;
   const rows = Math.ceil(need / unit) + 4;
   const raw = (X.photos || []);
-  const pinMap = X.wallPin || {};
-  const photos = raw.map((p, i) => {
-    const s = typeof p === 'string' ? p : (p && p.src) || p;
-    const pin = +pinMap[s];
-    return { src: purl(s), i: i, col: Number.isInteger(pin) ? pin : -1 };
-  }).filter(p => !!p.src);
+  const photos = raw.map((p, i) => ({
+    src:purl(typeof p === 'string' ? p : p?.src || p), i
+  })).filter(p => !!p.src);
   const visitors = ROTA.wallPhotos();
-  if (!photos.length && !visitors.length && !WALL.built) return;
+  const empty = !photos.length && !visitors.length && !TXW.size();
+  el.classList.toggle('empty', empty);
+  if (empty && !WALL.built) return;
   wallDirty = false;
-  const guestCols = Array.from({length:columns}, () => []);
-  const lane = [2, 1, 3, 0];
-  visitors.forEach((it, i) => guestCols[lane[i % columns]].push(it));
-  const cols = Array.from({ length:columns }, () => []);
-  /* [v2.63] 优先用 content.js 的显式分列顺序（X.wallOrder）：四列从左到右，元素写 "01"…"57"
-     或完整文件名都认。列内顺序 = 从上往下滚动的顺序。没被列到的照片兜底落到第 1 列，
-     这样"少写几张"不会让照片凭空消失。没有 wallOrder 时退回 v2.19 的 i%4 + wallPin 老逻辑。 */
-  const order = X.wallOrder;
-  if (Array.isArray(order) && order.length){
-    const keyOf = (s) => { const m = /p(\d+)\.webp/.exec(String(s) || ''); return m ? 'p' + m[1] : ''; };
-    const byKey = new Map();
-    photos.forEach(ph => { const k = keyOf(ph.src); if (k && !byKey.has(k)) byKey.set(k, ph); });
-    const used = new Set();
-    order.slice(0, columns).forEach((list, c) => {
-      (Array.isArray(list) ? list : []).forEach(tok => {
-        const m = /(\d+)/.exec(String(tok));
-        if (!m) return;
-        const ph = byKey.get('p' + m[1]);
-        if (ph && !used.has(ph)) { used.add(ph); cols[c].push(ph); }
-      });
-    });
-    photos.forEach(ph => { if (!used.has(ph)) { cols[0].push(ph); used.add(ph); } });
-  } else {
-    /* [v2.19] 被钉列的照片（X.wallPin）直接进目标列，其余照旧按 i%4 均分 */
-    photos.filter(ph => ph.col < 0 || ph.col >= columns).forEach((ph, i) => cols[i % columns].push(ph));
-    photos.filter(ph => ph.col >= 0 && ph.col < columns).forEach(ph => { ph.pinned = true; cols[ph.col].push(ph); });
-  }
-  /* [v2.86] 把访客祝福插进列里：**每 3 张照片插 1 张纸**，并且各列相位错开（(i+1+c)%3），
-     免得四列的纸在同一横线上排成一条白带。池子按列切片均分，新→旧，所以最前面几条一定出现。
-     文字卡只"插入"，不改照片的相对顺序 → wallOrder 的编排照旧生效。 */
-  const txList = TXW.list();
-  if (txList.length){
-    const per = Math.ceil(txList.length / columns);
-    cols.forEach((col, c) => {
-      const slice = txList.slice(c * per, (c + 1) * per);
-      if (!slice.length) return;
-      let k = 0;
-      const out = [];
-      col.forEach((ph, i) => {
-        out.push(ph);
-        if ((i + 1 + c) % 3 === 0 && k < slice.length) out.push(slice[k++]);
-      });
-      while (k < slice.length) out.splice(1 + ((k * 3) % Math.max(1, out.length)), 0, slice[k++]);
-      cols[c] = out;
-    });
-  }
+  const cols = wallColumns([photos, visitors, TXW.list()], columns, WALL.items);
+  const newest = visitors[0];
+  const reveal = newest && WALL.built && !WALL.items.some(col => col.some(it => it.key === newest.key));
   // 沿用原来长轨道的初始居中位置，使首屏照片顺序不随虚拟窗口大小改变。
   const oldHeight = Math.max(...cols.map(col => {
     const h = Math.max(unit, col.length * unit);
@@ -233,29 +210,19 @@ function wallBuild(force){
   WALL.built = true; WALL.wallW = wallW; WALL.wallH = wallH;
   WALL.gap = gap; WALL.unit = unit; WALL.tileH = tileH;
   WALL.colW = tileW + gap; WALL.columns = columns; WALL.rows = rows;
-  const previous = WALL.items;
   WALL.items = cols;
   setWallActive(null);
   cols.forEach((col, c) => {
-    const guests = guestCols[c];
-    const total = col.length + guests.length;
-    const copyH = Math.max(unit, total * unit);
+    const copyH = Math.max(unit, col.length * unit);
     const off0 = copyH * ((c * 0.37) % 1);
-    const pins = col.filter(ph => ph.pinned);
-    if (pins.length){
-      const slot = Math.round((off0 + oldHeight / 2) / unit) % col.length;
-      const rest = col.filter(ph => !ph.pinned);
-      col.splice(0, col.length, ...rest.slice(0, slot), ...pins, ...rest.slice(slot));
-    }
     const offset = reuse ? WALL.offsets[c] : off0 + (oldHeight - rows * unit) / 2;
     WALL.copyH[c] = copyH;
     WALL.offsets[c] = (offset % copyH + copyH) % copyH;
-    if (guests.length){
-      // 最新照片在第三列居中，其他列错开一行。不改变轨道的滚动速度。
-      const center = Math.floor(WALL.offsets[c] / unit + rows / 2);
-      const existing = reuse ? previous[c].findIndex(it => it.key === guests[0].key) : -1;
-      const first = existing >= 0 ? existing : (center + [1, -1, 0, 1][c] + total) % total;
-      cols[c] = weavePhotos(col, guests, first);
+    // 新照片在抽到的那列立即可见。
+    if (reveal && col.includes(newest)){
+      const center = Math.floor(WALL.offsets[c] / unit + rows / 2) % col.length;
+      col.splice(col.indexOf(newest), 1);
+      col.splice(center, 0, newest);
     }
     WALL.vels[c] = reuse ? WALL.vels[c] : 0;
     const pseudo = ((c * 0.6180339887 + 0.35) % 1) * 2 - 1;
@@ -266,7 +233,7 @@ function wallBuild(force){
   /* 重建会把正在放大的那张瓦片一起换掉：浮层与压暗状态跟着收掉，别留一个指着旧节点的 focus */
   WALL.focus = null; WALL.active = null; WALL.hoverCol = -1;
   const fbox = document.getElementById('wfocus');
-  if (fbox) fbox.classList.remove('on');
+  if (fbox){ fbox.inert = true; fbox.classList.remove('on','tx'); }
   el.classList.remove('dim');
   el.classList.toggle('on', MODE.wall > 0.02);
 }
@@ -377,6 +344,63 @@ function wallPick(px, py){
   if (tx < h || tx > WALL.colW - h || ty < h || ty > WALL.unit - h) return null;   // 点在缝里，不算命中
   return list[idx];
 }
+// 每次页面加载生成一个匿名标记。只在打开卡片、点赞或取消时请求总数。
+const showWallLike = (() => {
+  const chip = document.getElementById('wall-like');
+  const heart = chip.querySelector('input'), count = chip.querySelector('span');
+  const token = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+    n => n.toString(16).padStart(2, '0')).join('');
+  const pending = new Map();
+  let current;
+
+  async function sync(state, liked){
+    heart.disabled = true;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const response = await fetch(API + '/submissions/' + state.id + '/likes', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({token, liked}), signal:controller.signal
+      });
+      if (!response.ok) throw new Error();
+      const {data} = await response.json();
+      if (!Number.isInteger(data?.count) || typeof data.liked !== 'boolean') throw new Error();
+      if (current !== state) return;
+      state.liked = heart.checked = data.liked;
+      count.textContent = String(data.count);
+      chip.title = data.liked ? '取消点赞' : '点赞';
+    } catch {
+      if (current !== state) return;
+      heart.checked = state.liked;
+      count.textContent = '重试';
+      chip.title = '连接失败，点击重试';
+    } finally {
+      clearTimeout(timer);
+      if (current === state) heart.disabled = false;
+    }
+  }
+
+  heart.addEventListener('change', () => {
+    const state = current;
+    const request = sync(state, heart.checked);
+    pending.set(state.id, request);
+    request.finally(() => pending.delete(state.id));
+  });
+  return async (parent, item) => {
+    const state = current = {id:item.id, liked:false};
+    chip.hidden = !state.id;
+    if (chip.hidden) return;
+    parent.appendChild(chip);
+    heart.disabled = true;
+    heart.checked = false;
+    count.textContent = '…';
+    chip.title = '点赞';
+    // 迅速关闭再打开同一张时，先等上一笔操作完成。
+    if (pending.has(state.id)) await pending.get(state.id);
+    if (current === state) await sync(state);
+  };
+})();
+
 /* [v2.11] 放大 / 收回墙里的某一张：浮层 #wfocus 在右 3/5 里居中展示，墙整体压暗并停漂，
    左边的字完全不动（不走 GL 的 focusPhoto，那条路会把字淡掉）。 */
 function wallFocus(tile){
@@ -386,6 +410,7 @@ function wallFocus(tile){
   if (!tile){
     if (WALL.focus === null) return;
     WALL.focus = null;
+    box.inert = true;
     if (wallDirty) refreshWall();
     box.classList.remove('on'); box.classList.remove('tx'); wallEl.classList.remove('dim');
     return;
@@ -405,6 +430,8 @@ function wallFocus(tile){
     if (dt) dt.textContent = it.date || '';
     if (bd){ bd.textContent = it.text || ''; bd.scrollTop = 0; }
     WALL.focus = tile;
+    box.inert = false;
+    showWallLike(pola, it);
     box.classList.add('tx'); box.classList.add('on');
     /* 贴纸按**这块纸真正铺出来的宽度**定位（.pap 的宽度是 min(84%,430px)，从 W 反推不出来），
        所以要等它挂上 .on 之后再量——一次强制回流换一张尺寸对的贴纸。 */
@@ -417,8 +444,10 @@ function wallFocus(tile){
   }
   const img = tile.querySelector('img'); if (!img) return;
   const item = tile.__it;
-  const big = box.querySelector('img'), cap = box.querySelector('.cap');
+  const big = box.querySelector('img');
   if (big){
+    const ratio = item.aspect || img.naturalWidth / img.naturalHeight || 1;
+    big.style.setProperty('--photo-ar', ratio);
     big.src = img.currentSrc || img.src;
     if (item.thumb && item.src !== item.thumb){
       // 高清图准备好之前保持预览；离开或换卡后忽略旧请求。
@@ -429,8 +458,9 @@ function wallFocus(tile){
       full.src = item.src;
     }
   }
-  if (cap) cap.textContent = item.date || X.photos?.[item.i]?.date || '';
   WALL.focus = tile;
+  box.inert = false;
+  showWallLike(big.parentElement, item);
   box.classList.remove('tx');                       // [v2.86] 从文字卡切回照片时要把信纸收掉
   box.classList.add('on'); wallEl.classList.add('dim');
   setWallActive(null);

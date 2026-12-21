@@ -17,6 +17,6 @@
 
 跑起来（backend/.env 会被 cli 自己读，已有的环境变量优先）：
     python -m backend.cli check / migrate / queue / approve 123
-    python -m backend.cli serve --port 8080          # 文档 http://127.0.0.1:8080/api/docs
+    python -m backend.cli serve --port 8000          # 文档 http://127.0.0.1:8000/api/docs
 """
 __version__ = "0.1.0"

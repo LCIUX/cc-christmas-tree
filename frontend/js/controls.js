@@ -5,7 +5,8 @@
    否则生长动画会叠在星云或文字上。系统开了"减弱动态"就直接落终态，不硬播。 */
 function replayIntro(){
   if (!GL || MODE.hold) return;                    // GL 还没起来 / ?morph= 取证模式不参与
-  if (GL.focusPhoto) GL.focusPhoto(-1);
+  cancelGestures();
+  GL.resetIntro();
   wallFocus(null);
   goStage(0);                                      // stage=0、want='tree'
   MODE.phase = 0; MODE.pan = 0; MODE.wall = 0; MODE.ret = null;   // 立刻回到"树"，不走化回过渡
@@ -29,10 +30,6 @@ const ROT = { on:false, land:false };   // on=旋转兜底生效中；land=按�
 const de = document.documentElement;
 function rawVW(){ return Math.round((window.visualViewport && visualViewport.width)  || innerWidth); }
 function rawVH(){ return Math.round((window.visualViewport && visualViewport.height) || innerHeight); }
-function isLandscape(){
-  try{ const t = screen.orientation && screen.orientation.type; if (t) return t.indexOf('landscape') === 0; }catch(_){}
-  return rawVW() > rawVH();
-}
 function syncRotBtn(){
   const b = $('#rotate'); if (!b) return;
   const back = ROT.on || ROT.land;
@@ -44,58 +41,83 @@ function syncRotBtn(){
   b.setAttribute('aria-label', back ? '切回竖屏' : '横屏全屏');
   b.title = back ? '切回竖屏' : '横屏全屏';
 }
-function waitLand(ms){
-  return new Promise(res=>{
-    const t0 = performance.now();
-    (function tick(){
-      if (isLandscape() || performance.now() - t0 > ms) res(isLandscape());
-      else setTimeout(tick, 50);
-    })();
-  });
-}
-function enterRot(){
-  ROT.on = true;
-  de.classList.add('rotl');
-  resize(true);             // 宽高互换：body 尺寸 + GL/2D 视口全部按横屏重排（force：转屏必须算）
-  syncRotBtn();
-}
-function exitRot(){
-  if (!ROT.on) return;
-  ROT.on = false;
-  de.classList.remove('rotl');
-  resize(true);             // 同上：退出旋转兜底要真的重排，不能被键盘冻结挡住
+function setLandscape(active){
+  ROT.land = active;
+  resize(true);
   syncRotBtn();
 }
 async function goLandscape(){
-  /* 全屏必须在点击的同步手势栈里发起，否则被浏览器拒 */
+  const request = de.requestFullscreen || de.webkitRequestFullscreen;
+  let fullscreen;
   try{
-    const f = de.requestFullscreen || de.webkitRequestFullscreen;
-    if (f) await Promise.resolve(f.call(de, { navigationUI:'hide' }));
+    if (request && !document.fullscreenElement && !document.webkitFullscreenElement)
+      fullscreen = request.call(de, { navigationUI:'hide' });
   }catch(_){}
-  let locked = false;
+  // 立即按横屏排版，原生转向完成后由 resize 接管。
+  if (!ROT.land) setLandscape(true);
+  try{ await fullscreen; }catch(_){}
+  if (!ROT.land) return;
   try{
-    if (screen.orientation && screen.orientation.lock){ await screen.orientation.lock('landscape'); locked = true; }
-    else if (screen.lockOrientation){ locked = !!screen.lockOrientation('landscape'); }
-  }catch(_){ locked = false; }
-  /* 锁成功最多等 700ms 让转屏落定；锁不了先看壳浏览器会不会自己转，不会就旋转兜底 */
-  const ok = await waitLand(locked ? 700 : 350);
-  if (ok || isLandscape()){ ROT.land = true; syncRotBtn(); return; }
-  enterRot();
+    if (screen.orientation?.lock) await screen.orientation.lock('landscape');
+    else screen.lockOrientation?.('landscape');
+  }catch(_){}
 }
 async function goPortrait(){
-  if (ROT.on) exitRot();
-  ROT.land = false; syncRotBtn();
-  try{ if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); }catch(_){}
-  try{ if (document.fullscreenElement && document.exitFullscreen) await document.exitFullscreen(); }catch(_){}
+  setLandscape(false);
+  try{ screen.orientation?.unlock?.(); }catch(_){}
+  try{
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else if (document.webkitFullscreenElement) await document.webkitExitFullscreen();
+  }catch(_){}
+}
+let hintScheduled = false;
+function scheduleRotateHint(){
+  if (hintScheduled) return;
+  hintScheduled = true;
+  setTimeout(()=>$('#rotateHint').classList.add('on'), 5000);
 }
 $('#rotate').addEventListener('click', (e)=>{
   e.stopPropagation();
   if (ROT.on || ROT.land) goPortrait(); else goLandscape();
 });
-document.addEventListener('fullscreenchange', ()=>{
-  /* 用户用系统手势退出全屏：按钮回到「横屏」（转屏锁由浏览器自动释放） */
-  if (!document.fullscreenElement && !ROT.on){ ROT.land = false; syncRotBtn(); }
+// 系统相册可能撤销全屏。保留横屏意图，视口恢复后由 resize 选择原生或 CSS 横屏。
+let pickerActive = false, pickerTimer;
+function beginPhotoPicker(){
+  clearTimeout(pickerTimer);
+  pickerActive = ROT.land;
+}
+function restoreUploadFullscreen(){
+  if (ROT.land && !document.fullscreenElement && !document.webkitFullscreenElement) {
+    void goLandscape();
+  }
+}
+function finishPhotoPicker(){
+  if (!pickerActive) return;
+  clearTimeout(pickerTimer);
+  if (ROT.land) resize(true);
+  pickerTimer = setTimeout(() => { pickerActive = false; }, 800);
+}
+window.addEventListener('focus', finishPhotoPicker);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) finishPhotoPicker();
 });
+// 输入法也可能退出全屏，焦点移到送出按钮时保留横屏选择。
+let editingBlessing = false, keyboardTimer;
+$('#u-body').addEventListener('focus', () => {
+  clearTimeout(keyboardTimer);
+  editingBlessing = ROT.land;
+});
+$('#u-body').addEventListener('blur', () => {
+  keyboardTimer = setTimeout(() => { editingBlessing = false; }, 800);
+});
+function onFullscreenChange(){
+  if (!ROT.land || document.fullscreenElement || document.webkitFullscreenElement) return;
+  if (editingBlessing) resize();
+  else if (pickerActive) resize(true);
+  else goPortrait();
+}
+document.addEventListener('fullscreenchange', onFullscreenChange);
+document.addEventListener('webkitfullscreenchange', onFullscreenChange);
 
 /* [v2.10] 液态玻璃按钮：原生移植 React Bits GlassSurface 的 svg 路径 ——
    位移图按按钮实际尺寸现生成：黑底 + 圆角矩形红横渐变/蓝纵渐变（difference 叠出
@@ -110,33 +132,35 @@ document.addEventListener('fullscreenchange', ()=>{
   if (webkit || /Firefox\//.test(ua)) return;
   const probe = document.createElement('div');
   probe.style.backdropFilter = 'url(#gf-probe)';
-  if (!probe.style.backdropFilter) return;
+  if (!probe.style.backdropFilter || !CanvasRenderingContext2D.prototype.roundRect) return;
   const P = { scale:-180, offsets:[0, 10, 20], edge:0.07, blur:11, level:50, hold:0.93, displace:0.5, sat:1 };
   const mapFor = (w, h, r) => {
     const edge = Math.min(w, h) * P.edge * 0.5;
-    const u = 'g' + Math.random().toString(36).slice(2, 9);
-    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">'
-      + '<defs>'
-      + '<linearGradient id="' + u + 'r" x1="100%" y1="0%" x2="0%" y2="0%"><stop offset="0%" stop-color="#0000"/><stop offset="100%" stop-color="red"/></linearGradient>'
-      + '<linearGradient id="' + u + 'b" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#0000"/><stop offset="100%" stop-color="blue"/></linearGradient>'
-      + '<filter id="' + u + 's" filterUnits="userSpaceOnUse" x="0" y="0" width="' + w + '" height="' + h + '" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="' + P.blur + '"/></filter>'
-      + '</defs>'
-      + '<rect width="' + w + '" height="' + h + '" fill="black"/>'
-      + '<rect width="' + w + '" height="' + h + '" rx="' + r + '" fill="url(#' + u + 'r)"/>'
-      + '<rect width="' + w + '" height="' + h + '" rx="' + r + '" fill="url(#' + u + 'b)" style="mix-blend-mode:difference"/>'
-      + '<rect x="' + edge + '" y="' + edge + '" width="' + (w - edge * 2) + '" height="' + (h - edge * 2) + '" rx="' + r + '" fill="hsl(0 0% ' + P.level + '% / ' + P.hold + ')" filter="url(#' + u + 's)"/>'
-      + '</svg>';
-    return 'data:image/svg+xml,' + encodeURIComponent(svg);
+    // 由按钮尺寸生成位移场，不依赖内嵌图片或外部文件。
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    const g = canvas.getContext('2d');
+    g.fillStyle = 'black';
+    g.fillRect(0, 0, w, h);
+    const red = g.createLinearGradient(w, 0, 0, 0);
+    red.addColorStop(0, 'transparent'); red.addColorStop(1, 'red');
+    const blue = g.createLinearGradient(0, 0, 0, h);
+    blue.addColorStop(0, 'transparent'); blue.addColorStop(1, 'blue');
+    g.beginPath(); g.roundRect(0, 0, w, h, r);
+    g.fillStyle = red; g.fill();
+    g.globalCompositeOperation = 'difference';
+    g.fillStyle = blue; g.fill();
+    g.globalCompositeOperation = 'source-over';
+    g.filter = 'blur(' + P.blur + 'px)';
+    g.fillStyle = 'hsl(0 0% ' + P.level + '% / ' + P.hold + ')';
+    g.beginPath(); g.roundRect(edge, edge, w - edge * 2, h - edge * 2, r); g.fill();
+    return canvas.toDataURL();
   };
   const sync = (el) => {
     const w = el.offsetWidth, h = el.offsetHeight;
     const f = document.getElementById(el.dataset.gf);
     if (!w || !h || !f) return;
     const r = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 22;
-    /* 尺寸和圆角没变就别重写 href。位移图是 mapFor() 现拼的、里面带 Math.random() 的 id，
-       所以每次写 href 都是一张**全新的** SVG：重新解码，而且 Skia 会按旧滤镜整批 purge 缓存
-       （~SkImageFilter_Base → purgeByImageFilter）。沙箱实测"每帧重写位移图"比"只挂链不重写"
-       贵 2.7 倍（×3.91 vs ×1.43 CPU 核秒）。这一条纯粹是省工，画面一个像素都不变。 */
     const key = w + 'x' + h + 'x' + r;
     if (el.__gk === key) return;
     el.__gk = key;

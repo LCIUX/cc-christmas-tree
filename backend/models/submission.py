@@ -95,6 +95,13 @@ class SubmissionRow(Base):
     )
 
 
+class WallLikeRow(Base):
+    __tablename__ = "wall_likes"
+
+    submission_id: Mapped[int] = mapped_column(BIGINT, ForeignKey("submissions.id", ondelete="CASCADE"), primary_key=True)
+    token: Mapped[str] = mapped_column(CHAR(32), primary_key=True)
+
+
 class ModerationEventRow(Base):
     """审核留痕：上传、上架、下架、删除各记一行。
 

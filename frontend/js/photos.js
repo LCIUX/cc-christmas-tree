@@ -2,12 +2,12 @@
 /* [v2.1] 照片在运行时里是贴图 billboard（世界系固定 → 拖树有真视差，画面永远正面朝相机）。
    2026-12-10：与它并列的那套"2D 伪相机 + 屏幕矩形"的画法随兜底删除，只剩这一条。 */
 let PHOTOS = [];
-/* [v2.2.2] 照片必须带版本号：pNN.webp 换内容后 **URL 不变**，浏览器就会继续端出上一批的缓存，
-   占位图正是这样赖在星云里不走的。版本号由 tools/gen_assets.py --from 写进 content.js。 */
 const PHOTO_V = X.assetVersion || '1';
 const purl = (src) => src + (src.indexOf('?') >= 0 ? '&' : '?') + 'v=' + PHOTO_V;
+const GUEST_ONLY = !X.photos?.length;
 function preparePhotos(){
   if (PHOTOS.length) return;
+  if (GUEST_ONLY) { ROTA.start(); return; }
   const raw = (X.photos || []).slice(0, 96);       // 上限与运行时的 photoMax 一致；GL 在不在都一样
                                                     // （曾经写成 GL ? 96 : 24，结果 2D 降级路径只剩 24 张）
   const list = raw.map(p => (typeof p === 'string' ? { src:purl(p) }
@@ -24,6 +24,7 @@ let PHOTO_LIST = [];
 /* GL 是在 tryGL() 之后才有的（重试成功时 preparePhotos 早就跑完了），
    所以把"投递"单独拆一个函数，afterGL() 里再补一次，否则那批照片永远进不了显存。 */
 function pushPhotos(){
+  if (GUEST_ONLY) { ROTA.resync(); return; }
   if (!GL || !PHOTO_LIST.length) return;
   try { GL.setPhotos(PHOTO_LIST); } catch (err) { if (console.warn) console.warn('[photo] 装载失败：', err && err.message); }
   /* [轮播] setPhotos 会把每一格的内容退回"本地那张"（重建记录）。掉过显卡上下文之后
@@ -33,16 +34,16 @@ function pushPhotos(){
     const home = PHOTO_LIST[i];
     rec.src = home.src; rec.date = home.date || ''; rec.aspect = 0;
   });
-  FOCUS_IMG.clear();
+  clearFocusImages();
   ROTA.resync();
 }
 
 /* ================== [轮播] 访客照片进星云海 ==================
    规则（2026-12-12 与用户逐条定下）：
      · 星云按周期选图，照片墙使用同一份公开列表独立排版，不受轮播结果影响。
-     · 槽位数 = content.js 里照片的张数，**位置一个不动**：GL 的格子是按序号算出来的
+     · 有内置照片时，槽位数 = content.js 里照片的张数，**位置一个不动**：GL 的格子是按序号算出来的
        （黄金角 + 半径 + spread=(n-12)/62 + sizeK=√(14/n)），张数一改整片星河重排。
-       所以访客图只能"同格换内容"，绝不能"往列表里加一张"。
+       所以访客图只能"同格换内容"，不改变内置布局。无内置图时按上传照片数建立槽位，超出显存预算则轮换。
      · 默认每格站着自己那张本地照片；**访客图来抢格子**：
        一张访客图在某个周期里 claimed 的格子 = hash(key, 周期) % N，抢到就把那格的本地照片顶掉。
      · **被顶掉的不消失**：下一个周期哈希换一批，没被抢的格子就自己回来了（"轮播回来"）。
@@ -54,49 +55,106 @@ function pushPhotos(){
    画面与今天完全一致。轮播是**锦上添花**，坏了不许影响看树。 */
 function guestPhoto(row){
   const img = row?.image;
-  if (!img?.url) return null;
+  if (!row?.id || !img?.url) return null;
   const url = path => new URL(path, new URL(API, location.href)).href;
   return { key:'sub:' + row.id, id:row.id, src:url(img.url), thumb:url(img.thumb_url || img.url),
+           aspect:img.width && img.height ? img.width / img.height : 0,
            date:(row.created_at || '').slice(0, 10), ts:Date.parse(row.created_at || '') || 0 };
 }
 
-// 整批获取成功才替换旧列表。单页超时或异常不应导致墙上内容暂时消失。
-async function fetchFeed(kind, pages){
-  const rows = [];
-  let before = null;
-  for (let page = 0; page < pages; page++){
-    const ctrl = new AbortController();
-    const timeout = setTimeout(() => ctrl.abort(), 15000);
-    try {
-      const u = API + '/submissions?limit=100&kind=' + kind + (before ? '&before=' + before : '');
-      const r = await fetch(u, { headers:{accept:'application/json'}, cache:'no-store', signal:ctrl.signal });
-      if (!r.ok) throw new Error('feed ' + r.status);
-      const j = await r.json();
-      if (!Array.isArray(j.data)) throw new Error('invalid feed');
-      rows.push(...j.data);
-      before = j.meta?.next_before;
-      if (!before || j.data.length < 100) break;
-    } finally { clearTimeout(timeout); }
+const FEED_POLL_MS = 5 * 60 * 1000;
+const FEED_FULL_MS = 20 * 60 * 1000;
+async function readSubmission(path, timeoutMs = 15000){
+  const ctrl = new AbortController();
+  const timeout = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await fetch(API + '/submissions' + path, {
+      headers:{accept:'application/json'}, cache:'no-store', signal:ctrl.signal
+    });
+    if (!r.ok) throw new Error('feed ' + r.status);
+    return await r.json();
+  } finally { clearTimeout(timeout); }
+}
+
+// 首次沿游标读到末页，先展示第一屏。平时只拉到旧列表的交界处，
+// 定期重查历史页，补上延迟审核的投稿、移除已下架的内容。
+function publicFeed(kind, convert, read, commit){
+  let active = null, lastFull = 0, newestSynced = 0;
+  async function scan(){
+    let snapshot = read();
+    const startedAt = Date.now();
+    // 分界只采用上一次成功同步的最大 id，本机先收到的回执不能跳过尚未同步的页。
+    const incremental = newestSynced && startedAt - lastFull < FEED_FULL_MS;
+    const items = new Map();
+    let before = null;
+    for (;;) {
+      const j = await readSubmission('?limit=100&kind=' + kind + (before ? '&before=' + before : ''));
+      // 上传回执先到了，不能用正在下载的旧列表把刚上传的图盖掉。
+      if (snapshot !== read()) return false;
+      if (!Array.isArray(j?.data)) throw new Error('invalid feed');
+      for (const row of j.data){
+        const item = convert(row);
+        if (!item) continue;
+        items.set(item.id, item);
+      }
+      const next = j.meta?.next_before;
+      if (next == null) {
+        lastFull = startedAt;
+        break;
+      }
+      if (!Number.isSafeInteger(next) || next < 1 || (before && next >= before) ||
+          !j.data.length || next !== j.data[j.data.length - 1].id) throw new Error('invalid cursor');
+      if (incremental && next <= newestSynced) {
+        for (const item of snapshot) if (item.id < next) items.set(item.id, item);
+        break;
+      }
+      if (!before && !snapshot.length) {
+        lastFull = 0;
+        commit([...items.values()]);
+        snapshot = read();
+      }
+      before = next;
+    }
+    newestSynced = items.keys().next().value || 0;
+    commit([...items.values()]);
+    return true;
   }
-  return rows;
+  return function pull(){
+    if (!active) {
+      active = scan().then(done => done || scan())
+        .catch(() => {}) // 超时、断网或无效页均保留屏幕上的快照
+        .finally(() => { active = null; });
+    }
+    return active;
+  };
+}
+
+function pollFeed(refresh){
+  let next = 0, timer = 0;
+  function schedule(){
+    clearTimeout(timer);
+    if (document.hidden) return;
+    const now = Date.now();
+    if (now >= next) {
+      next = now + FEED_POLL_MS;
+      refresh();
+    }
+    timer = setTimeout(schedule, next - now);
+  }
+  document.addEventListener('visibilitychange', schedule);
+  schedule();
 }
 
 const ROTA = (() => {
   const PERIOD_MS = 20 * 60 * 1000;      // 轮播周期（重新抢格子）
-  const POLL_MS = 5 * 60 * 1000;         // 拉新图的间隔（周期之外也想知道有人传了）
-  let revision = 0;
   const OFF = Q.get('norota') !== null || X.photoRotate === false;   // ?norota=1 关轮播（取证/排障用）
-  let wallSignature = '';
   function updatePool(items){
-    // 从新到旧去重，避免即时回执和分页数据在墙上生成两份。
-    pool = [...new Map(items.map(it => [it.key, it])).values()];
-    const signature = pool.map(it => it.key).join(',');
-    if (signature !== wallSignature){
-      wallSignature = signature;
-      requestWallRefresh();
-    }
+    // 分页合并与即时回执均已去重。
+    const changed = items.length !== pool.length || items.some((it, i) => it.key !== pool[i].key);
+    pool = items;
+    if (changed) requestWallRefresh();
   }
-  let pool = [], owners = {}, pins = {}, timer = 0, period = -1, started = false, fetching = false;
+  let pool = [], owners = {}, pins = {}, period = -1, started = false;
 
   /* 32 位 FNV-1a：跨浏览器逐位一致（Math.random / Date 参与的话就不一致了），
      这是"所有人看到同一棵"的全部依赖。 */
@@ -117,6 +175,7 @@ const ROTA = (() => {
 
   function plan(n){
     const P = period, best = new Array(n).fill(null);
+    if (!n) return best;
     /* pins = 本机强插的格子（刚传完那张）。它们的分数封顶，谁也抢不走，
        但要给一个**真的属于这格的**条目，否则 apply 会以为"没人占"把它抹掉。 */
     const pinned = new Set();
@@ -128,6 +187,17 @@ const ROTA = (() => {
       if (pinned.has(it.key)) continue;
       const s = claim(it, P, n), sc = score(it, P);
       if (!best[s] || sc > best[s].sc) best[s] = { it, sc };
+    }
+    // 只有访客图时，碰撞留下的空位没有内置图可补，依次放入还没选中的照片。
+    if (GUEST_ONLY && best.includes(null)){
+      const used = new Set(best.map(entry => entry?.it.key));
+      let index = 0;
+      for (let i = 0; i < n; i++){
+        if (best[i]) continue;
+        while (index < pool.length && used.has(pool[index].key)) index++;
+        if (index === pool.length) break;
+        best[i] = { it:pool[index++] };
+      }
     }
     return best;
   }
@@ -141,49 +211,86 @@ const ROTA = (() => {
     const date = (it || home).date || '';
     if (owners[i] === key && !GL.photoAt(i)?.pending) return;
     GL.swapPhoto(i, {
-      src:it?.thumb || src, date, caption:(it || home).caption || '',
+      src:it?.thumb || src, date, caption:(it || home).caption || '', priority:!!it?.localUpload,
       commit(){
         // GL 持有可用纹理之后，高清层才切换到对应的原图。
         owners[i] = key;
         rec.src = src; rec.date = date; rec.aspect = 0;
-        FOCUS_IMG.delete(i);
+        forgetFocusImage(i);
       }
     });
   }
+  // 没有内置底图时，每个格子使用不同的公开图片。超出预算后按周期换一批，
+  // 刚上传的图优先，照片墙仍然使用整个池子。
+  let resizeTimer = 0;
+  function applyGuestOnly(){
+    const count = Math.min(pool.length, GL.photoState.budget, 96);
+    const rebuild = GL.photoCount() !== count || PHOTO_LIST.length !== count;
+    clearTimeout(resizeTimer);
+    if (rebuild && GL.focus >= 0) {
+      resizeTimer = setTimeout(apply, 300);
+      return;
+    }
+    const batch = plan(count).map(entry => entry.it);
+    if (!rebuild) {
+      batch.forEach((item, i) => put(i, item));
+      return;
+    }
+    PHOTO_LIST = batch.map(it => ({src:it.thumb || it.src, date:it.date, priority:!!it.localUpload, guest:true}));
+    PHOTOS = batch.map(it => ({src:it.src, date:it.date, aspect:0}));
+    clearFocusImages();
+    owners = {};
+    batch.forEach((it, i) => { owners[i] = it.key; });
+    GL.setPhotos(PHOTO_LIST);
+  }
   function apply(){
-    if (OFF || !GL || !PHOTO_LIST.length) return;
+    if (OFF || !GL) return;
+    if (GUEST_ONLY) return applyGuestOnly();
+    if (!PHOTO_LIST.length) return;
     plan(PHOTO_LIST.length).forEach((entry, i) => put(i, entry?.it));
   }
   /* 刚传完那张：不等周期，直接给它挑一格。优先挑**此刻不在屏幕上**的格子（看不见→不跳戏），
      全是屏幕上的就退回按哈希算出来的那一格。 */
   function announce(item){
     if (!item?.src) return;
-    const n = PHOTO_LIST.length;
-    revision++;
-    item.fresh = true; item.key = 'sub:' + item.id;
+    item.fresh = true; item.localUpload = true; item.key = 'sub:' + item.id;
     updatePool([item, ...pool.filter(p => p.key !== item.key)].sort((a,b) => b.id - a.id));
+    const n = GUEST_ONLY && GL ? Math.min(pool.length, GL.photoState.budget, 96) : PHOTO_LIST.length;
     if (OFF || !n) return;
     const free = (GL?.offScreenSlots?.() || []).filter(i => !pins[i]);
-    const P = period;
-    const slot = free.length ? free[hash(item.key + '!now') % free.length] : claim(item, P, n);
+    const existing = Object.keys(pins).find(i => pins[i].key === item.key);
+    const slot = existing ?? (free.length ? free[hash(item.key + '!now') % free.length] : claim(item, period, n));
     pins[slot] = item;                             // 强插：这一格本周期归它（apply 里 owners 对齐）
     apply();
   }
-  async function pull(){
-    if (fetching) return;
-    fetching = true;
-    const version = revision;
-    try {
-      const rows = await fetchFeed('image', 6);
-      if (version !== revision) return;
-      const now = Date.now();
-      updatePool(rows.map(guestPhoto).filter(Boolean));
-      const publicKeys = new Set(pool.map(it => it.key));
-      for (const k in pins) if (!publicKeys.has(pins[k].key)) delete pins[k];
-      for (const it of pool) it.fresh = now - it.ts < PERIOD_MS;
-      apply();
-    } catch (_) { /* 保留上次完整快照 */ }
-    finally { fetching = false; }
+  const pull = publicFeed('image', guestPhoto, () => pool, items => {
+    const now = Date.now();
+    updatePool(items);
+    const publicKeys = new Set(pool.map(it => it.key));
+    for (const k in pins) if (!publicKeys.has(pins[k].key)) delete pins[k];
+    for (const it of pool) it.fresh = now - it.ts < PERIOD_MS;
+    apply();
+  });
+
+  async function receive(receipt){
+    // 已公开的回执含完整图片信息。兼容旧服务端时只重试读取，不能重复提交。
+    let item = guestPhoto(receipt.submission);
+    if (item) return announce(item);
+    for (const delay of [0, 400, 1000]) {
+      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+      try {
+        const j = await readSubmission('/' + receipt.id, 4000);
+        item = guestPhoto(j.data);
+        if (item) return announce(item);
+      } catch (_) { /* 短暂退避后再试 */ }
+    }
+    // 详情服务可能单独不可用。立即刷新列表，断网或撞上旧请求时再补一次。
+    for (const delay of [0, 5000]) {
+      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+      await pull();
+      item = pool.find(it => it.id === receipt.id);
+      if (item) return announce(item);
+    }
   }
   function tick(){
     const P = nowPeriod();
@@ -201,8 +308,7 @@ const ROTA = (() => {
     started = true;
     period = nowPeriod();
     for (let i = 0; i < PHOTO_LIST.length; i++) owners[i] = '';   // 每格现在站着的是"本地那张"= 无主
-    timer = setInterval(tick, POLL_MS);
-    pull();
+    pollFeed(tick);
   }
   /* WebGL 上下文丢了会重建整套照片记录（pushPhotos 又跑一次 setPhotos），那批 rec 是全新的、
      内容全退回本地照片。若 owners 不改，apply() 会以为"已经换过了"而永远不再补——
@@ -213,7 +319,7 @@ const ROTA = (() => {
     for (let i = 0; i < PHOTO_LIST.length; i++) owners[i] = '';
     apply();
   }
-  return { start, announce, resync, wallPhotos: () => pool,
+  return { start, announce, receive, resync, wallPhotos: () => pool,
            get poolSize(){ return pool.length; }, get on(){ return !OFF; },
            /* 仅供 headless 取证（verify_rota.py）：不接轮播的页面永远不会读这几个键。
               tick=手动走一次"周期滚动 + 拉取"，plan=只算不改，owners=每格现在站着谁。 */
@@ -230,36 +336,22 @@ const ROTA = (() => {
    降级与 ROTA 同理：拿不到接口 / 后端没起 / ?notext=1 → 池子空 → 墙与今天一字不差。 */
 const TXW = (() => {
   const OFF = Q.get('notext') !== null || X.textWall === false;
-  const POLL = 5 * 60 * 1000;
-  let revision = 0;
-  let pool = [], sig = '', timer = 0, started = false, fetching = false;
-
-  async function pull(){
-    if (OFF || fetching) return;
-    fetching = true;
-    const version = revision;
-    try {
-      const rows = await fetchFeed('text', 3);
-      if (version !== revision) return;
-      const got = rows.filter(row => row?.text).map(row => ({
-        txt:true, key:'txt:' + row.id, id:row.id, text:String(row.text),
-        date:String(row.created_at || '').slice(0, 10).replace(/-/g, '.')
-      }));
-      const ns = got.map((g) => g.key).join(',');
-      pool = got;
-      if (ns !== sig){ sig = ns; touch(); }              // 内容真变了才重排 DOM
-    } catch (_){ /* 没有后端就一张文字卡都不加 */ }
-    finally { fetching = false; }
-  }
+  let pool = [], sig = '', started = false;
+  const pull = publicFeed('text', row => row?.text && ({
+    txt:true, key:'txt:' + row.id, id:row.id, text:String(row.text),
+    date:String(row.created_at || '').slice(0, 10).replace(/-/g, '.')
+  }), () => pool, items => {
+    const ns = items.map(g => g.key).join(',');
+    pool = items;
+    if (ns !== sig){ sig = ns; touch(); }
+  });
   /* 刚送出的那句：不等轮询，当场进池子（用户："立刻出现"）。 */
   function announce(o){
     if (OFF || !o || !o.text) return;
-    revision++;
     const key = 'txt:' + o.id;
     const it = { txt: true, key, id: o.id, text: String(o.text),
                  date: o.date || String(new Date().toISOString()).slice(0, 10).replace(/-/g, '.') };
-    const at = pool.findIndex((x) => x.key === key);
-    if (at >= 0) pool[at] = it; else pool.unshift(it);
+    pool = [it, ...pool.filter(x => x.key !== key)];
     sig = pool.map((x) => x.key).join(',');
     touch();
   }
@@ -267,8 +359,7 @@ const TXW = (() => {
   function start(){
     if (OFF || started) return;
     started = true;
-    timer = setInterval(pull, POLL);
-    pull();
+    pollFeed(pull);
   }
   return { start, announce, pull,
            ok: () => !OFF, size: () => pool.length,
@@ -286,7 +377,7 @@ const TXW = (() => {
    GL 的高清层与 2D 降级路径共用这一个函数，交接时不会跳。 */
 /* [v2.6] 分栏落点有两种摆法，按"哪种把照片放得更大"现算：
    A 贴着右边、左边整条留给字——竖图（ar≈0.45）走这条；
-   B 整幅横过来，塞进字带**上方或下方**那块空——横图（ar≈2.2，这次 57 张里有 55 张）走这条。
+   B 整幅横过来，塞进字带**上方或下方**那块空——横图走这条。
    只按 A 摆的话，一张 2.2:1 的游戏截图在 390 宽的竖屏上只剩 189×86，等于没放大。
    返回值里 bw/bh/panX/panY 是给 GL 那边的同一套参数：高清层与 GL 必须落在同一块地方，
    否则交叉淡入的那半秒会看见两张照片各走各路。
@@ -297,29 +388,25 @@ function splitTextBand(){
   return { t: Math.round(H * 0.40), b: Math.round(H * 0.58) };                        // 2D 降级没有投影可问，给个保守带
 }
 function splitBox(ar){
+  if (!SPLIT){
+    const bw = .55, bh = .78, w = Math.min(W * bw, H * bh * ar);
+    return {x:W * .685, y:H / 2, w, h:w / ar, bw, bh, panX:.37, panY:0};
+  }
   const p = SPLITP(), E = 10;
   const wa = Math.min(W * p.box[0], H * p.box[1] * ar), ha = wa / ar;
-  /* [v2.48] 竖直方向不再吃固定 cy：把"下方日期那条"先扣掉，卡片在剩下的空间里上下居中。
-     原来 cy=0.45 时，长图（h≈335）顶边只剩 8px、底下却留了 47px，
-     看着就是"被日期顶上去、贴着顶边"；现在上下留白相等，日期仍然在卡片外、不出屏。 */
-  const dateFs = Math.round(cl(W * 0.036, 12, 17));
-  const dateRow = Math.round(H * 0.016) + dateFs + Math.round(H * 0.02);
-  const haFit = Math.min(ha, H - dateRow);                       // 万一大到没地方放日期，先让卡片收一点
-  const waFit = haFit * ar;
-  const yc = Math.round((H - dateRow) / 2);                      // 可用区间的正中
   /* [v2.50] 单张照片可以覆盖横向落点（content.js 里的 focusX），其余仍走 SPLIT_P 的 cx */
   const fi = GL ? GL.focus : -1;
   const frec = (fi >= 0 && PHOTOS[fi]) ? PHOTOS[fi] : null;
   const cx = (frec && typeof frec.focusX === 'number') ? cl(frec.focusX, 0.05, 0.95) : p.cx;
-  let best = { x: W * cx, y: yc, w: waFit, h: haFit, a: waFit * haFit,
-               bw: p.box[0], bh: p.box[1], panX: 2 * cx - 1, panY: 1 - 2 * yc / H, dateAbove: false };
-  const tb = splitTextBand(), gap = Math.round(H * 0.025) + 14;   // 14 = 日期那行字的位子
+  let best = { x: W * cx, y: H / 2, w: wa, h: ha, a: wa * ha,
+               bw: p.box[0], bh: p.box[1], panX: 2 * cx - 1, panY: 0 };
+  const tb = splitTextBand(), gap = Math.round(H * 0.025);
   for (const band of [[Math.round(H * 0.055), tb.t - gap], [tb.b + gap, H - Math.round(H * 0.06)]]){
     const hAv = band[1] - band[0];
     if (hAv < H * 0.12) continue;
     const w = Math.min(W - 2 * E, hAv * ar), h = w / ar, yc = (band[0] + band[1]) / 2;
     if (w * h > best.a) best = { x: W / 2, y: yc, w, h, a: w * h, bw: w / W, bh: h / H,
-                                 panX: 0, panY: 1 - yc / H * 2, dateAbove: yc < H * 0.5 };
+                                 panX: 0, panY: 1 - yc / H * 2 };
   }
   return best;
 }
@@ -333,19 +420,13 @@ function focusAR(){
   return (rec && rec.aspect) || 0.75;
 }
 function photoFocusBox(ar){
-  /* 分栏（手机）：照片收到右边或字带上下；不分栏（桌面）：居中吃满画面。
-     数值必须与 GL 那边 setFocusBox / setPhotoPan(Y) 传过去的同一套，否则交接会错位。 */
   ar = ar || 0.75;
   if (SPLIT && !LAND){                          // [v2.14] 手机竖屏：点照片全屏，按整屏 contain-fit
     const w = Math.min(W * 0.98, H * 0.96 * ar);
-    return { x: W / 2, y: H / 2, w, h: w / ar, dateAbove: false };
-  }
-  if (!SPLIT) {
-    const w = Math.min(W * 0.92, H * 0.70 * ar);
-    return { x: W / 2, y: H * 0.44, w, h: w / ar, dateAbove: false };
+    return { x: W / 2, y: H / 2, w, h: w / ar };
   }
   const l = splitBox(ar);
-  return { x: l.x, y: l.y, w: l.w, h: l.h, dateAbove: l.dateAbove };
+  return { x: l.x, y: l.y, w: l.w, h: l.h };
 }
 
 /* [v2.3] GL 在跑时，放大中的照片改由这一层画：#sky 是 2×DPR 的 2D 画布，把整张原图贴上去
@@ -354,6 +435,19 @@ function photoFocusBox(ar){
    25 万粒子换帧率的代价；为了一张照片去提它，§6.2 的亮度定标整个作废。 */
 // 只保留最近查看的几张高清图，下载失败时继续显示 GL 小图。
 const FOCUS_IMG = new Map();
+function forgetFocusImage(i){
+  const entry = FOCUS_IMG.get(i);
+  if (!entry) return;
+  FOCUS_IMG.delete(i);
+  if (entry.timer) {
+    clearTimeout(entry.timer);
+    entry.img.onload = entry.img.onerror = null;
+    entry.img.removeAttribute('src');
+  }
+}
+function clearFocusImages(){
+  for (const i of FOCUS_IMG.keys()) forgetFocusImage(i);
+}
 function focusImg(i){
   const rec = PHOTOS[i]; if (!rec) return null;
   const cached = FOCUS_IMG.get(i);
@@ -361,21 +455,26 @@ function focusImg(i){
   if (cached && (!cached.retryAt || cached.retryAt > performance.now())) return null;
   const im = new Image(), entry = { img:im, ok:false, tries:(cached?.tries || 0) + 1 };
   FOCUS_IMG.set(i, entry);
-  if (FOCUS_IMG.size > 3) FOCUS_IMG.delete(FOCUS_IMG.keys().next().value);
+  if (FOCUS_IMG.size > 3) forgetFocusImage(FOCUS_IMG.keys().next().value);
   im.onload = () => {
+    clearTimeout(entry.timer); entry.timer = 0;
     if (FOCUS_IMG.get(i) !== entry) return;
     entry.ok = true; rec.aspect = im.naturalWidth / im.naturalHeight;
   };
   im.onerror = () => {
+    clearTimeout(entry.timer); entry.timer = 0;
+    im.onload = im.onerror = null;
+    im.removeAttribute('src');
     entry.retryAt = performance.now() + Math.min(30000, 500 * 2 ** entry.tries);
   };
+  entry.timer = setTimeout(im.onerror, 20000);
   im.src = rec.src;
   return null;
 }
 function drawFocusOverlay(){
   if (!GL) return;                                      // GL 没起来时这张画布上什么都没有
   const i = GL.focus; if (i < 0) return;
-  const rec = PHOTOS[i]; if (!rec) return;
+  if (!PHOTOS[i]) return;
   const img = focusImg(i);
   const m = cl(GL.focusMix || 0, 0, 1);
   /* 交接窗口：GL 那张从 mix 起就开始指数淡出，这一层在 0.32–0.70 之间淡入，
@@ -402,39 +501,12 @@ function drawFocusOverlay(){
      取整之后相位稳定，最后一小段完全静止；飞行段 1px 的量化在 60fps 下看不出来。 */
   const w = Math.round(fly.w * s), h = Math.round(fly.h * s);
   const x = Math.round(fly.x - w / 2), y = Math.round(fly.y - h / 2);
-  const rad = Math.min(w, h) * 0.055, A = 'source-over';
-  /* [v2.40] 撤掉 v2.39 的拍立得卡纸，放大态回到原来的样子：
-     深色卡片 + 整张 contain 进去 + 一圈暖金细边。 */
-  ctx.save(); ctx.globalCompositeOperation = A; ctx.globalAlpha = vis;
-  ctx.shadowColor = 'rgba(0,0,0,.6)'; ctx.shadowBlur = Math.round(26 * W / 390); ctx.shadowOffsetY = 10;
-  roundPath(ctx, x, y, w, h, rad); ctx.fillStyle = 'rgb(8,10,18)'; ctx.fill();
-  ctx.restore();
-  ctx.save(); ctx.globalCompositeOperation = A; ctx.globalAlpha = vis;
+  // 只绘制照片本身，让透明区域透出星云。
+  const rad = Math.min(w, h) * 0.055;
+  ctx.save(); ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = vis;
   roundPath(ctx, x, y, w, h, rad); ctx.clip();
   ctx.drawImage(img, x, y, w, h);                       // contain：整张都在，不裁不留黑边
   ctx.restore();
-  ctx.save(); ctx.globalCompositeOperation = A; ctx.globalAlpha = vis;
-  roundPath(ctx, x, y, w, h, rad);
-  ctx.strokeStyle = 'rgba(255,222,164,.55)'; ctx.lineWidth = 1.5; ctx.stroke();
-  ctx.restore();
-  /* 日期打在卡片**外面**：截图本身到处是 UI，字叠上去就成了噪点 */
-  if (rec.date){
-    const fs = Math.round(cl(W * 0.036, 12, 17));
-    ctx.font = '600 ' + fs + 'px "XMasFlower",-apple-system,sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(255,243,230,.62)';
-    /* [v2.46] 原来下方用 'alphabetic' 基线：字是从 dy 往上画的，
-       而 dy 只比卡片底边低 H*0.016（≈6px），字高 17px → 字顶反而扎进卡片 11px，
-       这就是"图片和下面日期重叠"。改成 top 基线，字从 dy 往下长，恒定不压卡片。
-       上方那档本来就用 bottom 基线（字底在 dy），也没有重叠，保持不动。 */
-    const gap = Math.round(H * 0.016);
-    const dy = bx.dateAbove ? y - Math.round(H * 0.022) : y + h + gap;
-    ctx.textBaseline = bx.dateAbove ? 'bottom' : 'top';
-    ctx.fillText(rec.date, fly.x, dy);                   // 跟着卡片中心，不跟着整屏
-    ctx.textBaseline = 'alphabetic';
-  }
-  ctx.restore();
-  ctx.globalAlpha = 1; ctx.globalCompositeOperation = A;
 }
 
 /* 圆角矩形路径：原来的 roundRect 是随祝福语精灵一起删掉的，2D 照片又要圆角，这里补一个 */

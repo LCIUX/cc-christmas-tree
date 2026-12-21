@@ -22,3 +22,26 @@ Thumbs.db
 # 前端是发布目录，只有 index.html/content.js/assets，不该出现别的
 frontend/.env
 frontend/node_modules/
+/deploy/cc-tree.tar.gz
+/deploy/cc-upload.tar.gz
+/deploy/cc-update.tar.gz
+
+# 本地相册、上传内容、缩略图和发布副本
+/frontend/assets/photos/
+/frontend/assets/icons/
+/frontend/assets/andone.svg
+uploads/
+upload/
+thumbs/
+thumbnails/
+media/
+*.webp
+*.jpg
+*.jpeg
+*.png
+*.gif
+*.heic
+*.avif
+*.tar.gz
+*.zip
+/photos-by-id.html

@@ -44,6 +44,9 @@ async def index(request: Request) -> ApiInfoResponse:
         ],
         limits=LimitInfo(
             max_upload_bytes=s.max_upload_bytes,
+            image_max_pixels=s.image_max_pixels,
+            image_max_side=s.image_max_side,
+            image_min_side=s.image_min_side,
             text_max_len=s.text_max_len,
             nickname_max_len=s.nickname_max_len,
             rate_ip_day=s.rate_ip_day,

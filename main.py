@@ -5,12 +5,12 @@
 
   1. PostgreSQL 16      pgserver 内嵌的二进制，数据在 .devdb/（不用装数据库、不用 docker）
                         —— DB_MODE=external 使用自备库，embedded 每次启动内嵌库
-  2. FastAPI 接口        python -m uvicorn backend.main:app  ->  http://127.0.0.1:8080
+  2. FastAPI 接口        python -m uvicorn backend.main:app  ->  http://127.0.0.1:8000
   3. 静态站 + /api 反代   http://127.0.0.1:8765/  ← 打开这个网址看页面
 
 停止：在这个窗口按 Ctrl+C（PyCharm 里点红色 Stop）。三样一起停，数据留在 .devdb/。
 
-为什么 3 要自己搭一层反代，而不是让页面直接打 :8080：
+为什么 3 要自己搭一层反代，而不是让页面直接打 :8000：
 那样前端用的就是它上线后的默认值 apiBase = "/api"（同源），本地跑的路径和将来 nginx
 之后的完全一样；否则"跨端口 + CORS"这条分支只在你这台机器上生效，等于没测。
 
@@ -34,6 +34,7 @@ import argparse
 import asyncio
 import atexit
 import json
+import logging
 import mimetypes
 import os
 import signal
@@ -49,6 +50,8 @@ import webbrowser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from backend.core.logging_config import SERVER_CONFIG, configure_console
+
 ROOT = Path(__file__).resolve().parent
 FRONTEND = ROOT / "frontend"
 ENV_FILE = ROOT / "backend" / ".env"
@@ -62,7 +65,8 @@ _STRIP_REQ = {"host", "connection", "keep-alive", "content-length", "accept-enco
 _STRIP_RESP = {"connection", "keep-alive", "content-length", "transfer-encoding", "upgrade",
                "proxy-authenticate", "proxy-authorization", "date", "server"}
 
-log = lambda *a: print(*a, flush=True)
+logger = logging.getLogger("giftwall.dev")
+log = logger.info
 
 
 # --------------------------------------------------------------------------- #
@@ -133,7 +137,6 @@ def pgserver_hint() -> None:
         f"Python {sys.version.split()[0]} ({bits}-bit) at {sys.executable}")
     log("     pgserver ships wheels only for CPython 3.9-3.12, 64-bit, and no sdist,")
     log("     so on 3.13+ / 32-bit Python pip legitimately finds nothing to install.")
-    log("")
     log("     两条路，任选一条：")
     log("     A) 给这个项目单独用 3.12（推荐，改动最小）：")
     log('         winget install -id Python.Python.3.12')
@@ -145,7 +148,6 @@ def pgserver_hint() -> None:
     log('         然后在 backend\\.env 里写一行：')
     log(f'         DATABASE_URL=postgresql://postgres:安装时设的密码@127.0.0.1:5432/{DEV_DB}')
     log("         （库不存在时 main.py 会自己建，不用手动跑 psql）")
-    log("")
 
 
 async def probe_ssl_modes(dsn: str, make_url, create_async_engine, text) -> list[str]:
@@ -276,15 +278,15 @@ def ensure_database(dsn: str, ssl: str | None = None) -> None:
             msg = str(exc)
             low = msg.lower()
             if "no pg_hba.conf entry" in low:
-                log(f"[db] {stage}：服务器说 pg_hba.conf 没放行这个来源/这种连接方式。")
+                logger.error(f"[数据库] {stage}：服务器说 pg_hba.conf 没放行这个来源/这种连接方式。")
                 log("       改库那边的 pg_hba.conf（改完 reload），代码这边没有开关。")
             elif "password authentication failed" in low or "28p01" in low:
-                log(f"[db] {stage}：用户名或密码不对，检查 backend\\.env 里的 DATABASE_URL")
+                logger.error(f"[数据库] {stage}：用户名或密码不对，检查 backend\\.env 里的 DATABASE_URL")
             elif "refused" in low or "could not connect" in low or "No such file" in low:
-                log(f"[db] {stage}：连不上那个地址 —— PostgreSQL 服务大概没在跑，"
+                logger.error(f"[数据库] {stage}：连不上那个地址 —— PostgreSQL 服务大概没在跑，"
                     "services.msc 里找 postgresql-x64-* 启动它")
             elif _looks_reset(exc, msg):
-                log(f"[db] {stage}：连接被半路关掉了。这种形状有两条常见出路，")
+                logger.error(f"[数据库] {stage}：连接被半路关掉了。这种形状有两条常见出路，")
                 log("       一条是 TLS 协商，一条是**服务器发完 FATAL 立刻关连接、客户端没读到那条消息**")
                 log("       （Windows 上 proactor 会把它报成 WinError 64 / connection was closed）。")
                 log("       所以下面先试 TLS 三种模式，再按维护库的结果判断是不是前者：")
@@ -292,7 +294,7 @@ def ensure_database(dsn: str, ssl: str | None = None) -> None:
             else:
                 # 带上异常类名：握手失败那类异常 `str()` 可能是空的，
                 # 只印消息就成了一行空白，比原来更难查
-                log(f"[db] {stage}：{type(exc).__name__}: {msg[:140]}")
+                logger.error(f"[数据库] {stage}：{type(exc).__name__}: {msg[:140]}")
 
         # ---- 顺序是关键 ----
         # 先问**维护库**（`postgres` 一定在），而不是"连目标库、读它报的错"。
@@ -314,16 +316,14 @@ def ensure_database(dsn: str, ssl: str | None = None) -> None:
                 # CREATE DATABASE 不能参数化；库名来自你自己的 DSN，这里只做引号转义
                 await connect(maint, 'CREATE DATABASE "{}"'.format(target.replace('"', '""')),
                               autocommit=True)
-                log(f"[db] created database {target!r}（原来不存在，已替你建好）")
+                log("[数据库] 已创建 %s", target)
             except Exception as e:
-                log(f"[db] 建库 {target!r} 失败：{type(e).__name__}: {str(e)[:140]}")
+                logger.error(f"[数据库] 建库 {target!r} 失败：{type(e).__name__}: {str(e)[:140]}")
                 log(f'     手动建一次即可： psql -U postgres -c "CREATE DATABASE {target}"')
                 return
 
         try:
             await connect(url)
-            log(f"[db] 目标库 {target!r} 连得上" if exists else
-                f"[db] 新库 {target!r} 已经能连上")
         except Exception as e:
             await explain(e, f"维护库连得上、库 {target!r} 也在，但连它失败")
             log("[db] 这种情况一般是**这条库本身的权限**：pg_hba 里 database 那一列没放行，"
@@ -389,7 +389,7 @@ def swap_db(url: str, name: str) -> str:
 def start_pg(args, cur: dict):
     """返回 (dsn, pgserver 对象或 None)。pgserver 起不来时给一条人能执行的退路。"""
     if database_mode(cur) == "external":
-        log("[db] using DATABASE_URL from backend/.env (your own PostgreSQL)")
+        log("[数据库] 连接外部 PostgreSQL")
         # DB_SSL 未设置时交给驱动
         ensure_database(cur["DATABASE_URL"], cur.get("DB_SSL"))
         return cur["DATABASE_URL"], None
@@ -402,15 +402,13 @@ def start_pg(args, cur: dict):
 
     pgdir = Path(args.db_dir).resolve()
     pgdir.mkdir(parents=True, exist_ok=True)
-    log(f"[db] starting embedded PostgreSQL 16 in {pgdir} ...")
-    t0 = time.time()
+    log("[数据库] 启动内嵌 PostgreSQL 16")
     srv = pgserver.get_server(str(pgdir), cleanup_mode=None if args.keep_db else "stop")
     try:
         ensure_database(srv.get_uri(DEV_DB), cur.get("DB_SSL"))
     except BaseException:
         srv.cleanup()
         raise
-    log(f"[db] ready in {time.time() - t0:.1f}s")
     return srv.get_uri(DEV_DB), srv
 
 
@@ -442,10 +440,10 @@ def ensure_env_file(cur: dict, dsn: str, token: str, data_dir: str) -> None:
     vals = {"DB_MODE": "embedded", "DATABASE_URL": dsn, "ADMIN_TOKEN": token, "DATA_DIR": data_dir,
             "DB_SSL": DEFAULT_DB_SSL,      # 写出来是为了让人看得见这个开关（内嵌库是
                                            # unix socket，这一项在那条路上不起作用）
-            "AUTO_MIGRATE": "1", "SITE_NAME": "tingting-dev", "REQUIRE_APPROVAL": "0"}
+            "AUTO_MIGRATE": "1", "SITE_NAME": "christmas-dev", "REQUIRE_APPROVAL": "0"}
     ENV_FILE.write_text(head + "\n" + "".join(f"{k}={v}\n" for k, v in vals.items()),
                         encoding="utf-8")
-    log(f"[db] wrote {ENV_FILE.relative_to(ROOT)}")
+    log("[配置] 已生成 %s", ENV_FILE.relative_to(ROOT))
 
 
 def backend_env(cur: dict, dsn: str, token: str, data_dir: str) -> dict:
@@ -463,7 +461,7 @@ def backend_env(cur: dict, dsn: str, token: str, data_dir: str) -> dict:
     env["BEHIND_PROXY"] = "1"                  # 本地那个 dev 服务器确实是反代
     env["ADMIN_TOKEN"] = token                 # 文件里有就是文件里那个
     env.setdefault("AUTO_MIGRATE", "1")        # 文件里写了 0 就尊重 0
-    env.setdefault("SITE_NAME", os.environ.get("SITE_NAME", "tingting-dev"))
+    env.setdefault("SITE_NAME", os.environ.get("SITE_NAME", "christmas-dev"))
     return env
 
 
@@ -542,7 +540,7 @@ class ChildKeeper:
                     kernel.AssignProcessToJobObject(wintypes_handle(job),
                                                     wintypes_handle(int(p._handle)))
             except Exception as e:                          # 挂不上就算了，还有 B 兜底
-                log(f"[dev] job object not available ({e}); Ctrl+C still works")
+                logger.warning("[启动] 无法创建进程组 (%s)，仍可使用 Ctrl+C 停止", e)
         self.save()
         return p
 
@@ -625,7 +623,7 @@ def wintypes_handle(value):
 class DevHandler(SimpleHTTPRequestHandler):
     """GET 走 frontend/，/api* 丢给 uvicorn。只做本地开发需要的那点事。"""
 
-    api_base = "http://127.0.0.1:8080"
+    api_base = "http://127.0.0.1:8000"
 
     def translate_path(self, path):
         return super().translate_path(path.split("?", 1)[0].split("#", 1)[0])
@@ -667,6 +665,7 @@ class DevHandler(SimpleHTTPRequestHandler):
                            "看一下 main.py 那个窗口有没有报错。",
                 "detail": {"proxy": str(e)[:200]},
             }}, ensure_ascii=False).encode("utf-8")
+            logger.error("[代理] 502 %s %s (%s)", self.command, self.path.partition("?")[0], type(e).__name__)
             self._relay(502, {"Content-Type": "application/json; charset=utf-8"}, payload)
 
     def _relay(self, status, headers, payload):
@@ -682,12 +681,8 @@ class DevHandler(SimpleHTTPRequestHandler):
     def log_message(self, fmt, *a):
         pass                                          # 全部自己管，别让 BaseHTTPRequestHandler 刷屏
 
-    def log_request(self, code='-', size='-'):
-        if self.path.startswith("/api"):
-            log(f"[api ] {self.command} {self.path} -> {code}")
-
     def log_error(self, fmt, *a):
-        log(f"[api ] {self.command} {self.path} -> {fmt % a}")
+        logger.error("[代理] %s", fmt % a)
 
 
 def port_free(port: int) -> bool:
@@ -697,7 +692,25 @@ def port_free(port: int) -> bool:
 
 
 def lan_ip() -> str:
-    """挑一个本机对外网卡的地址给手机用（不真发包）。"""
+    """Windows 优先选有网关的物理网卡，避免把代理隧道地址发给手机。"""
+    if sys.platform == "win32":
+        command = """
+        $physical = (Get-NetAdapter -Physical).ifIndex
+        Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=True' |
+            Where-Object { $_.DefaultIPGateway -and $_.InterfaceIndex -in $physical } |
+            Sort-Object IPConnectionMetric |
+            ForEach-Object { $_.IPAddress } |
+            Where-Object { $_ -like '*.*' } | Select-Object -First 1
+        """
+        try:
+            ip = subprocess.check_output(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+                stderr=subprocess.DEVNULL, timeout=5,
+            ).strip().decode("ascii")
+            socket.inet_pton(socket.AF_INET, ip)
+            return ip
+        except (OSError, UnicodeError, subprocess.SubprocessError):
+            pass
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         try:
             s.connect(("8.8.8.8", 53))
@@ -710,18 +723,17 @@ def wait_api(base: str, proc: subprocess.Popen, timeout: float = 120.0) -> bool:
     t0, last = time.time(), ""
     while time.time() - t0 < timeout:
         if proc.poll() is not None:
-            log(f"[api] uvicorn exited early with code {proc.returncode}")
+            logger.error("[接口] 启动失败，退出码 %s", proc.returncode)
             return False
         try:
             with urllib.request.urlopen(base + "/api/healthz", timeout=3) as r:
                 if r.status == 200:
-                    log("[api] healthy")
                     return True
                 last = f"healthz -> {r.status}"
         except Exception as e:
             last = str(e)[:120]
         time.sleep(0.25)
-    log(f"[api] NOT ready after {timeout:.0f}s ({last})")
+    logger.error("[接口] 健康检查超时，已等待 %.0f 秒 (%s)", timeout, last)
     return False
 
 
@@ -729,7 +741,7 @@ def wait_api(base: str, proc: subprocess.Popen, timeout: float = 120.0) -> bool:
 def main() -> int:
     ap = argparse.ArgumentParser(description="start the whole backend (embedded PostgreSQL + API) and the local site")
     ap.add_argument("--site-port", type=int, default=8765)
-    ap.add_argument("--api-port", type=int, default=8080)
+    ap.add_argument("--api-port", type=int, default=8000)
     ap.add_argument("--db-dir", default=str(ROOT / ".devdb"))
     ap.add_argument("--media-dir", default=str(ROOT / "backend" / "data"))
     ap.add_argument("--reset", action="store_true", help="archive default embedded DB and media in .dev-backups before starting fresh")
@@ -741,12 +753,14 @@ def main() -> int:
     ap.add_argument("--local-only", action="store_true")
     args = ap.parse_args()
 
+    configure_console()
+    started = time.monotonic()
     deps = ("fastapi", "uvicorn", "sqlalchemy", "asyncpg", "PIL")
     for mod in deps:
         try:
             __import__(mod)
         except ImportError:
-            log(f"[env] this interpreter is missing {mod!r}: {sys.executable}")
+            logger.error("[环境] 缺少依赖 %s，当前解释器 %s", mod, sys.executable)
             log("      装依赖（PyCharm 底部 Terminal 里敲 pip … 也一样）：")
             log(f'      "{sys.executable}" -m pip install -r backend\\requirements.txt pgserver')
             log("      想要干净环境就别用全局 Python：双击 dev\\start.bat 建一个 .venv，")
@@ -777,17 +791,16 @@ def main() -> int:
     api_base = f"http://127.0.0.1:{args.api_port}"
 
     if args.migrate:
-        log("[db] python -m backend.cli migrate")
+        log("[数据库] 执行迁移检查")
         if subprocess.run([sys.executable, "-m", "backend.cli", "migrate"],
                            cwd=str(ROOT), env=env).returncode != 0:
-            log("[db] migrate failed - see the output above")
+            logger.error("[数据库] 迁移失败")
             return 3
 
     uv = [sys.executable, "-m", "uvicorn", "backend.main:app",
-          "--host", "127.0.0.1", "--port", str(args.api_port), "--log-level", "info"]
+          "--host", "127.0.0.1", "--port", str(args.api_port), "--log-config", str(SERVER_CONFIG)]
     if args.reload:
         uv.append("--reload")
-    log(f"[api] uvicorn -> {api_base}   docs: {api_base}/api/docs")
     child = keeper.spawn("uvicorn", uv, env)
     atexit.register(keeper.close)
 
@@ -798,7 +811,8 @@ def main() -> int:
 
         if not args.no_site:
             for ext, mime in ((".webp", "image/webp"), (".woff2", "font/woff2"),
-                              (".mp3", "audio/mpeg"), (".svg", "image/svg+xml"),
+                              (".mp3", "audio/mpeg"), (".ogg", "audio/ogg"),
+                              (".svg", "image/svg+xml"),
                               (".js", "text/javascript; charset=utf-8")):
                 mimetypes.add_type(mime, ext)
             DevHandler.api_base = api_base
@@ -809,27 +823,22 @@ def main() -> int:
             threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
         origin = f"http://127.0.0.1:{args.site_port}"
-        log("")
-        log("=" * 68)
+        log("[就绪] 启动耗时 %.2f 秒，按 Ctrl+C 停止", time.monotonic() - started)
         if not args.no_site:
-            log("  页面地址   http://127.0.0.1:%d/" % args.site_port)
+            log("[页面] %s/", origin)
             if not args.local_only:
-                log("  手机同 Wi-Fi      http://%s:%d/" % (lan_ip(), args.site_port))
-        log("  接口地址   %s/api     Swagger: %s/api/docs" % (api_base, api_base))
-        log("  数据库     %s" % dsn.rsplit("@", 1)[-1])
-        log("  ADMIN_TOKEN  %s" % token)
-        log("  Ctrl+C / PyCharm Stop = 全部停掉（数据留在 %s）" % db_dir.name)
-        log("=" * 68)
+                log("[手机] http://%s:%d/ (同一局域网)", lan_ip(), args.site_port)
+        log("[接口] %s/api", api_base)
+        log("[文档] %s/api/docs", api_base)
         if args.open_browser:
             webbrowser.open(origin + "/")
 
         while child.poll() is None:
             time.sleep(0.4)
-        log("[api] uvicorn exited with code %s" % child.returncode)
+        logger.log(logging.ERROR if child.returncode else logging.INFO, "[接口] 进程已退出，退出码 %s", child.returncode)
         return 1 if child.returncode else 0
     except KeyboardInterrupt:
-        log("")
-        log("[dev] stopping ...")
+        log("[停止] 正在关闭服务")
         return 0
     finally:
         if httpd is not None:
@@ -848,13 +857,13 @@ def main() -> int:
         if srv is not None:
             # 默认顺手停掉内嵌 PostgreSQL；--keep-db 时留着，方便另一个终端跑 backend.cli
             if args.keep_db:
-                log("[db] postgres left running (--keep-db). Data: %s" % db_dir)
+                log("[数据库] 已保留 PostgreSQL 进程 (--keep-db)")
             else:
                 try:
                     srv.cleanup()
-                    log("[db] postgres stopped (data kept in %s)" % db_dir)
+                    log("[数据库] 已停止，数据保留在 %s", db_dir)
                 except Exception as e:
-                    log("[db] cleanup note: %s" % e)
+                    logger.warning("[数据库] 清理异常 %s", e)
 
 
 if __name__ == "__main__":

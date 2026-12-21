@@ -56,6 +56,9 @@ class Health(BaseModel):
 
 class LimitInfo(BaseModel):
     max_upload_bytes: int
+    image_max_pixels: int
+    image_max_side: int
+    image_min_side: int
     text_max_len: int
     nickname_max_len: int
     rate_ip_day: int

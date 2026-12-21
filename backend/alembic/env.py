@@ -38,7 +38,9 @@ ENV_FILE = BACKEND_DIR / ".env"
 
 config = context.config
 
-if config.config_file_name is not None and os.environ.get("ALEMBIC_NO_LOGGING") != "1":
+# 应用内迁移沿用调用方的日志配置，仅独立运行 Alembic 时读取 ini。
+if ("dsn" not in config.attributes and config.config_file_name is not None
+        and os.environ.get("ALEMBIC_NO_LOGGING") != "1"):
     try:
         # disable_existing_loggers 必须显式给 False：Python 的 fileConfig 默认是 True，
         # 而 AUTO_MIGRATE=1 时这段是在**应用进程里**跑的——不写这一句，启动跑完迁移后

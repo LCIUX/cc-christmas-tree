@@ -3,16 +3,11 @@
 <head>
 <meta name="robots" content="noindex,nofollow">
 <meta charset="UTF-8">
-<!-- interactive-widget=resizes-visual：键盘只缩 visual viewport，**不缩 layout viewport 与 vh**，
-     这是"弹键盘别顶画面"的正解（Chrome 108+/新版微信 XWeb 认；老 webview 整条 token 直接忽略，
-     由 JS 里的 KB 冻结 + html.kb 的 --kbh 顶高度兜底）。 -->
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no,interactive-widget=resizes-visual">
 <meta name="theme-color" content="#06080F">
-<title>听听圣诞快乐</title>
-<!-- [v2.67] favicon：内联一张暖金四角星（data URI，无额外请求）。
-     之前没有 favicon，浏览器每次都会去请求 /favicon.ico 拿到 404。 -->
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23ffd9a0' d='M12 1.6l2.5 7.1 7.1 2.5-7.1 2.5L12 20.8l-2.5-7.1L2.4 11.2l7.1-2.5z'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="site.css?v=2.87">
+<title>圣诞快乐</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="site.css?v=3.26">
 </head>
 <body>
 
@@ -20,27 +15,6 @@
 <canvas id="sky" aria-hidden="true"></canvas>
 <div id="corner" class="flower tshadow">Merry Christmas</div>
 
-<!-- 第二页右缘的 ">"。他 2026-12-13 一路收到这里（十五句）：
-     "横屏时在第二个页面右侧…展示一个小小的 '>'" → "箭头也采用液态玻璃材质的…现在太过靠右了" →
-     "我要的是按钮本身是液态玻璃，而不是给加一个按钮这样子" → "尺寸不需要改 11×18 这个就行" →
-     "算了，不要剪头了，我只要一个竖线" → "而且要长一些，占屏幕一半的高度" →
-     "算了，改成一个空心的原形吧，材质使用液态玻璃" →
-     "**还是改成箭头样式吧，然后要一闪一闪的**" →
-     "**这个箭头样式改成圆润一点的，然后大一点**" →
-     "**箭头两边长一点，宽度不变（x 轴），闪烁慢一点**" →
-     "**两边再长一点**" →
-     "**太亮了，然后中间要实心的**" →
-     "**样式怎么变了？？？？？**"（上一版填成三角形，已回退成 V 形带子） →
-     "**箭头可以往左移动一点点，现在是多少px**" →
-     "**稍微亮那么一点点**" ← 现在这版。
-     → 形状：**18×52 盒、可见约 16×50 的圆角玻璃箭头**（V 形带子，不填 V 口）。
-       SVG `<mask>` 里仍是 5px 宽、round cap/join 的折线（不带 fill），玻璃被裁成一条实心玻璃带；
-       上一版把 V 口填了变成三角形，样式变了，已回退。
-     → **白边（.edge）整个撤了**（他："太亮了"）：那圈 0.9px 白线是亮度主因；
-       现在用 15% 白的半透明底把这条带子填实（带子中间是实的，不是白框），
-       再加淡 inset 高光 + `.gsheen`，亮度降到一层薄雾。
-     → 尺寸 11×18 → **18×52 盒（可见约 16×50）**（热区 28×64），右缘内缩约 16px（箭头尖）、垂直居中；
-       材质（`.glass` + `gf-next` 位移滤镜 + `.gsheen`）和一闪一闪（2.8s）不变。 -->
 <button id="nextHint" type="button" aria-label="看下一面">
   <span class="glass" data-gf="gf-next">
     <svg class="gfx" aria-hidden="true"><defs>
@@ -65,6 +39,9 @@
   </span>
 </button>
 <div id="topbar">
+<span id="rotateHint" aria-hidden="true"><span>切换横屏<svg width="6" height="16" viewBox="0 0 18 52" fill="none">
+  <path d="M3.5 3.5 L14.5 26 L3.5 48.5" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg></span></span>
 <div id="dock" class="glass" data-gf="gf-dock">
   <svg class="gfx" aria-hidden="true"><defs>
     <filter id="gf-dock" color-interpolation-filters="sRGB" x="0%" y="0%" width="100%" height="100%">
@@ -90,8 +67,6 @@
       </g>
     </svg></div>
   <i class="dsep" aria-hidden="true"></i>
-  <!-- [v2.66] 重播开场：图标内联自 assets/andone.svg（路径一字未改，只把 fill 换成 currentColor），
-       和音符图标一样零请求 -->
   <div id="replay" role="button" aria-label="重播开场动画">
     <svg class="icon" viewBox="0 0 800 800" aria-hidden="true">
       <g transform="translate(-259.717669,1091.274642) scale(0.183558,-0.183558)" fill="currentColor" stroke="none">
@@ -101,7 +76,7 @@
     </svg>
   </div>
   <i class="dsep" aria-hidden="true"></i>
-  <div id="music" role="button" aria-label="暂停背景音乐">
+  <div id="music" class="muted" role="button" aria-label="播放背景音乐">
     <svg class="icon" viewBox="188 188 424 424" fill="currentColor" aria-hidden="true">
       <g transform="translate(177.117822,631.540764) scale(0.057958,-0.057958)">
         <path d="M3218 7605 c-51 -29 -59 -73 -32 -180 9 -33 19 -78 24 -100 29 -135 239 -961 325 -1281 31 -115 66 -243 77 -284 53 -200 92 -360 122 -510 19 -91 37 -177 41 -192 7 -27 6 -28 -35 -28 -148 0 -491 -79 -700 -162 -231 -91 -516 -264 -685 -415 -257 -230 -457 -539 -569 -876 -44 -133 -45 -157 -7 -199 l29 -33 401 1 c362 0 438 -3 384 -19 -10 -2 -71 -21 -136 -41 -66 -20 -151 -45 -190 -55 -40 -11 -148 -40 -242 -66 -93 -25 -217 -59 -275 -74 -108 -29 -423 -119 -685 -196 -82 -24 -217 -62 -300 -85 -179 -49 -197 -59 -193 -103 2 -27 10 -36 48 -54 25 -12 83 -27 130 -33 131 -16 559 -31 712 -23 99 4 141 3 152 -6 7 -6 17 -37 21 -69 18 -155 109 -533 145 -601 5 -9 27 -61 50 -116 23 -55 56 -125 73 -155 16 -30 41 -75 55 -100 134 -242 381 -527 612 -707 327 -255 762 -425 1186 -464 438 -40 910 82 1331 344 304 189 616 509 775 796 102 185 226 509 263 689 19 90 9 118 -50 147 -36 17 -70 20 -362 25 -282 4 -349 9 -332 24 2 2 67 18 144 36 119 27 399 99 705 182 41 11 98 26 125 33 28 7 73 20 100 28 28 8 190 55 360 105 665 193 631 181 647 218 11 23 10 28 -7 40 -10 8 -37 14 -59 14 -215 0 -1156 37 -1179 46 -7 2 -25 59 -41 127 -15 67 -32 136 -37 152 -5 17 -34 118 -64 225 -30 107 -69 242 -86 300 -53 179 -60 204 -68 235 -5 17 -27 93 -49 170 -47 160 -137 479 -163 575 -9 36 -38 136 -63 223 -103 354 -196 711 -196 754 0 29 4 33 34 39 21 3 69 -2 123 -14 119 -28 150 -31 513 -47 672 -31 896 -38 923 -31 41 10 60 60 48 123 -11 55 -102 410 -183 713 -11 41 -23 89 -28 105 -4 17 -22 84 -39 150 -35 131 -58 209 -132 447 -58 186 -76 212 -152 227 -31 6 -524 14 -1207 21 -635 6 -1369 13 -1630 16 -420 4 -478 3 -502 -11z m467 -120 c110 -8 216 -18 235 -21 58 -10 243 -65 270 -80 24 -14 24 -15 -15 -9 -22 3 -121 9 -220 14 -99 5 -189 12 -199 17 -13 5 -23 2 -32 -10 -12 -16 -18 -16 -106 7 -51 14 -94 24 -96 23 -1 -2 38 -25 88 -51 50 -27 102 -61 116 -77 29 -35 32 -92 8 -127 -15 -21 -22 -23 -74 -18 l-57 5 57 -92 c57 -92 80 -142 80 -179 0 -23 -181 220 -257 346 -42 70 -98 176 -131 249 -2 4 21 9 50 11 29 2 60 4 68 5 8 1 105 -5 215 -13z m2675 -75 c0 -5 -12 -10 -26 -10 -14 0 -23 4 -19 10 3 6 15 10 26 10 10 0 19 -4 19 -10z m10 -60 c-6 -11 -20 -20 -32 -20 -20 0 -21 1 -3 20 10 11 24 20 32 20 11 0 11 -4 3 -20z m-2240 -16 c0 -9 -5 -14 -12 -12 -18 6 -21 28 -4 28 9 0 16 -7 16 -16z m2726 -1071 c32 -67 84 -212 98 -277 8 -32 20 -32 -114 -1 -55 13 -257 25 -604 34 -11 1 -17 4 -14 7 4 3 91 10 195 15 188 9 233 14 233 29 0 5 -52 30 -115 56 -63 27 -112 50 -110 52 7 7 241 -37 316 -59 36 -10 79 -29 94 -41 l28 -22 -6 61 c-8 71 -37 184 -62 234 l-16 34 21 -25 c12 -14 37 -57 56 -97z m-2956 -1008 c0 -16 -27 -32 -37 -21 -7 7 16 36 28 36 5 0 9 -7 9 -15z m80 -42 c0 -12 -33 -43 -47 -43 -16 0 -16 5 -3 31 10 17 50 28 50 12z m-426 -399 c19 -19 20 -35 3 -58 -21 -29 -51 -16 -55 23 -5 47 23 65 52 35z m-106 -25 c4 -34 -20 -44 -43 -19 -22 25 -12 52 17 48 16 -2 24 -11 26 -29z m-83 -38 c7 -13 -39 -43 -99 -65 -26 -10 -58 -30 -70 -43 -24 -29 -71 -55 -80 -46 -20 20 14 68 86 122 43 32 149 53 163 32z m-940 -1021 c75 -61 132 -96 229 -143 138 -67 146 -84 19 -42 -145 48 -314 70 -353 45 -16 -10 -15 -11 24 -28 16 -7 26 -15 23 -19 -12 -11 -201 18 -255 40 -77 31 -79 47 -5 47 33 0 63 4 69 10 5 5 39 12 74 16 130 11 135 17 79 100 -65 99 -53 96 96 -26z m4142 -836 c7 -18 -20 -44 -44 -44 -13 0 -18 41 -6 53 12 13 44 7 50 -9z m-5079 -91 c26 -16 55 -32 66 -38 47 -25 15 -30 -204 -33 -228 -2 -286 3 -220 20 64 16 185 38 215 38 17 0 44 9 60 20 17 11 31 20 33 20 2 0 24 -12 50 -27z m4460 -562 c9 -5 11 -18 6 -37 -8 -37 -60 -171 -79 -204 -8 -14 -26 -49 -40 -79 -14 -29 -28 -51 -30 -49 -3 3 8 41 25 85 29 81 49 183 35 183 -4 0 -45 -23 -92 -51 -46 -28 -86 -49 -88 -47 -3 2 16 27 40 55 25 28 45 54 45 58 0 4 -54 6 -120 4 -66 -2 -120 -2 -120 0 0 2 8 10 17 17 10 7 14 16 10 21 -5 4 -81 9 -170 10 -89 2 -164 3 -167 4 -3 1 33 9 80 19 69 15 137 18 360 19 151 0 281 -3 288 -8z m-2860 -1260 c159 -84 347 -142 542 -166 132 -17 336 -20 375 -5 23 9 26 14 20 38 -3 15 -18 49 -32 77 -28 54 -23 53 42 -6 37 -35 143 -83 213 -98 72 -15 251 -13 337 3 141 28 300 56 310 55 6 0 -24 -13 -65 -30 -41 -16 -84 -34 -95 -39 -102 -50 -303 -105 -429 -119 -140 -16 -511 -13 -634 4 -103 15 -201 36 -257 57 -26 9 -252 151 -295 185 -51 40 -64 52 -57 53 4 0 15 -4 25 -9z"/>
@@ -115,22 +90,6 @@
   </div>
 </div>
 
-<!-- [v2.85] 单独一颗的上传键：图标内联自 assets/icons/feiji.svg（删掉厂商留的 <metadata> 水印、
-     fill 换成 currentColor）。材质与左边胶囊同源：同一个 .glass + 自己一份 gf-upl 位移滤镜
-     （位移图按它自己的尺寸生成）+ .gsheen/.grim。
-     [2026-12-11 末] 这枚做成**两态**（用户："实心剪影，但是我想要原先透明的地方变实体实心白色，
-     原先白色的地方变透明"，随后又补一句"**原本的要保留**，我的意思是点击之后，再采用这个新的
-     右边的这个"）：SVG 里两组几何并存 ——
-       · `g.pln-line` = 厂商原本那 5 条描边轮廓（`d` 一字未改），收起时显示；
-       · `g.pln-solid` = 一条合成路径：把上面 5 条 `d` 原样拼成一条，末尾**追加一条最外轮廓**
-         （`M6830 7341 …` 的第一条闭合子路径），配 `fill-rule:evenodd`。
-         于是"只被外轮廓包住"的机身是奇数 → 填白（变实体），
-         "外轮廓 + 某条线轮廓"共同包住的线位是偶数 → 不填（原来的白线变透明，透出玻璃）。
-     两态由 CSS 交叉淡入（`#upl.open` 时 line→0、solid→1，见 `#upl .pln-solid` 那条）。
-     没有用 <mask>：mask 万一 id 引用失败会退化成一颗实心白方块，比形状不对糟得多；
-     evenodd 是一条纯路径，最坏也只是形状不对，不会糊住整颗按钮。
-     实测收起 亮像素 3.1%、展开 11.8%，机身那块亮度 46 → 190，外接框两态都是 36×36
-     （`outputs/verify_plane2.py` 7 项；原型对比见 `outputs/shoot_invert.py`）。 -->
 <div id="upl" class="glass" data-gf="gf-upl" role="button" tabindex="0"
      aria-label="上传祝福" aria-expanded="false" aria-controls="upanel">
   <svg class="gfx" aria-hidden="true"><defs>
@@ -162,7 +121,6 @@
   </svg>
 </div>
 
-<!-- 液态玻璃弹窗：默认只有两个选项；选完进入对应表单。 -->
 <div id="upanel" class="glass" data-gf="gf-upanel" role="dialog" aria-label="上传祝福">
   <svg class="gfx" aria-hidden="true"><defs>
     <filter id="gf-upanel" color-interpolation-filters="sRGB" x="0%" y="0%" width="100%" height="100%">
@@ -179,9 +137,6 @@
     </filter>
   </defs></svg>
   <span class="gsheen"></span><span class="grim"></span>
-  <!-- [2026-12-11] 这一屏只剩两个图标按钮（左右排），文案删掉了：
-       读屏靠 aria-label，含义靠图标自己（相机=照片、对话泡=祝福）。
-       两行字与中间那条 .usep 分隔线一起搬进下面的表单屏。 -->
   <div id="umenu">
     <div class="urow" id="u-photo" role="button" tabindex="0" aria-label="分享一张照片">
       <svg class="icon" viewBox="0 0 800 800" aria-hidden="true">
@@ -195,7 +150,6 @@
       </g>
       </svg>
     </div>
-    <!-- 与 dock 同一条 .dsep 样式（见上面那条注释）：手机端显示、桌面隐藏 -->
     <i class="dsep" aria-hidden="true"></i>
     <div class="urow" id="u-text" role="button" tabindex="0" aria-label="写一段祝福">
       <svg class="icon" viewBox="0 0 800 800" aria-hidden="true">
@@ -217,11 +171,6 @@
   </div>
   <div id="uform">
     <div class="uhead tshadow">
-      <!-- [2026-12-11] 返回键从"‹"字符改成用户给的 fanhui.svg（内联，路径一字未动，
-           只删掉厂商留在 SVG 里的 <metadata> 水印、把 fill 换成 currentColor，
-           与另外三枚同一套做法；原件在 assets/icons/fanhui.svg）。
-           实测这枚墨迹占画布 28%×53%（223×420 / 800）且**正好居中**，
-           所以 28px 的盒子看到约 8×15——比原来那个 16px 的 ‹ 略大一点，和 16px 的楷标题齐平。 -->
       <button class="uback" id="u-back" type="button" aria-label="返回">
         <svg class="icon" viewBox="0 0 800 800" aria-hidden="true">
         <g transform="translate(-59.187943,1056.853286) scale(0.168648,-0.168648)" fill="currentColor" stroke="none">
@@ -231,28 +180,12 @@
       </button>
       <b id="u-title">写一段祝福</b>
     </div>
-    <!-- [2026-12-11] 写入区**不再叠一层玻璃**（用户："这个聊天输入框不要再叠一层这个也太玻璃了，
-         完全留白就好"）：摘掉 `.glass` / `data-gf`，那份 gf-ubox 位移滤镜和 `.gsheen`/`.grim`
-         两层蒙皮一起删干净——弹窗外壳自己仍是玻璃，里面这块就是一段留白。
-         照片档共用同一个容器，所以预览图也不再被第二层材质罩住（他同一句里点了"照片的也是"）。
-         输入区的边界现在由光标和文字自己说；[2026-12-10] 那轮"聚焦描边整条删除"是因为亮边常驻，
-         如今没底也没边，逻辑仍然成立：不加回来。
-         按钮下面那条进度线和状态行依旧没有——提示在框内 #u-note，进度回显在送出键上。 -->
     <div class="ubox">
       <p id="u-note" role="status" aria-live="polite"></p>
-      <!-- [2026-12-11 末] `maxlength="300"` 删掉（用户："不需要设置上限"）。后端那边 TEXT_MAX_LEN
-           同时改成 0 = 不限，`readLimits()` 只在服务端真给了正数时才写回 maxlength，
-           所以这里留空就是"能一直打"；框高仍钉 50px，长文在框里滚，面板不会变。 -->
       <textarea id="u-body" rows="5" aria-label="祝福"></textarea>
       <div id="u-shot"><img id="u-shot-img" alt=""></div>
     </div>
     <div class="ufoot">
-      <!-- [2026-12-11] 送出键退回**纯文本按钮**（用户："送出按钮也是，不要叠一层也太玻璃了，
-           有文本按钮就好"）：摘掉 .glass / data-gf，连 gf-send 那份位移滤镜与两层蒙皮一起删。
-           留下的是形状与字（min-width 钉住进度回显、kaishu 400、重 text-shadow 保可读）。
-           文案仍包在 <b id="u-send-t"> 里：进度要在里面换字（4% / 97% / 已送出），
-           不能拿 button.textContent 整体替换——那是当年把 svg 一起抹掉的旧事故。
-           [2026-12-10] 那轮"改成和左边三个按钮同一块玻璃"到此撤销。 -->
       <button class="usend" id="u-send" type="button">
         <b id="u-send-t">送出</b>
       </button>
@@ -263,19 +196,39 @@
 </div>
 
 <div id="wall" aria-hidden="true"><div class="stage"><div class="plane"></div></div></div>
-<div id="wfocus" aria-hidden="true"><figure class="pic"><img alt=""><figcaption class="cap"></figcaption></figure><!-- [v2.86] 文字卡的展开态：一张拉长的信纸，全文在里面滚
-     （内容由 wallFocus 用 textContent 写入 —— 陌生人写的东西绝不允许当 HTML 解析） --><div class="pap"><div class="pola"><span class="dt"></span><div class="bd"></div><span class="tp"></span></div></div></div>
+<div id="wfocus" inert>
+  <figure class="pic"><img alt=""></figure>
+  <div class="pap"><div class="pola"><span class="dt"></span><div class="bd"></div><span class="tp"></span></div></div>
+  <!-- From Uiverse.io by catraco - https://uiverse.io/catraco/plastic-moth-91
+       MIT License, Copyright (c) catraco (Catraco) -->
+  <div id="wall-like" title="点赞" hidden>
+    <input type="checkbox" aria-label="点赞" aria-describedby="wall-like-count">
+    <div class="like-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+        <path d="M17.5,1.917a6.4,6.4,0,0,0-5.5,3.3,6.4,6.4,0,0,0-5.5-3.3A6.8,6.8,0,0,0,0,8.967c0,4.547,4.786,9.513,8.8,12.88a4.974,4.974,0,0,0,6.4,0C19.214,18.48,24,13.514,24,8.967A6.8,6.8,0,0,0,17.5,1.917Zm-3.585,18.4a2.973,2.973,0,0,1-3.83,0C4.947,16.006,2,11.87,2,8.967a4.8,4.8,0,0,1,4.5-5.05A4.8,4.8,0,0,1,11,8.967a1,1,0,0,0,2,0,4.8,4.8,0,0,1,4.5-5.05A4.8,4.8,0,0,1,22,8.967C22,11.87,19.053,16.006,13.915,20.313Z"/>
+      </svg>
+      <svg class="like-filled" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+        <path d="M17.5,1.917a6.4,6.4,0,0,0-5.5,3.3,6.4,6.4,0,0,0-5.5-3.3A6.8,6.8,0,0,0,0,8.967c0,4.547,4.786,9.513,8.8,12.88a4.974,4.974,0,0,0,6.4,0C19.214,18.48,24,13.514,24,8.967A6.8,6.8,0,0,0,17.5,1.917Z"/>
+      </svg>
+      <svg class="like-burst" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+        <polygon points="10,10 20,20"/><polygon points="10,50 20,50"/><polygon points="20,80 30,70"/>
+        <polygon points="90,10 80,20"/><polygon points="90,50 80,50"/><polygon points="80,80 70,70"/>
+      </svg>
+    </div>
+    <span id="wall-like-count" aria-live="polite"></span>
+  </div>
+</div>
 
 <!-- 普通脚本共享页面状态，defer 按下列顺序初始化，无需构建。 -->
-<script defer src="content.js?v=2.87"></script>
-<script defer src="assets/tree-gl.js?v=2.87"></script>
-<script defer src="js/app.js?v=2.87"></script>
-<script defer src="js/photos.js?v=2.88"></script>
-<script defer src="js/interaction.js?v=2.87"></script>
-<script defer src="js/audio.js?v=2.87"></script>
-<script defer src="js/controls.js?v=2.87"></script>
-<script defer src="js/wall.js?v=2.88"></script>
-<script defer src="js/start.js?v=2.87"></script>
-<script defer src="js/upload.js?v=2.87"></script>
+<script defer src="content.js?v=3.00"></script>
+<script defer src="js/audio.js?v=3.05"></script>
+<script defer src="assets/tree-gl.js?v=3.16"></script>
+<script defer src="js/app.js?v=3.08"></script>
+<script defer src="js/photos.js?v=3.07"></script>
+<script defer src="js/interaction.js?v=3.04"></script>
+<script defer src="js/controls.js?v=3.12"></script>
+<script defer src="js/wall.js?v=3.07"></script>
+<script defer src="js/start.js?v=2.93"></script>
+<script defer src="js/upload.js?v=3.10"></script>
 </body>
 </html>

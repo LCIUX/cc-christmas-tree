@@ -4,31 +4,33 @@
 
 | 文件 | 字体 | 作者 / 来源 | 许可 | 体积 / 覆盖 |
 | --- | --- | --- | --- | --- |
-| `xmas-title.woff2` | Ma Shan Zheng（马善政毛笔楷书） | 马善政，via Google Fonts | SIL OFL 1.1 | 85KB · 294 码位（含 182 个汉字） |
+| `xmas-title.woff2` | Ma Shan Zheng（马善政毛笔楷书） | 马善政，via Google Fonts | SIL OFL 1.1 | 86KB · 295 码位（含 183 个汉字） |
 | `xmas-flower.woff2` | Alex Brush | Robert E. Leuschke（TypeSETit），via Google Fonts | SIL OFL 1.1 | 33KB · 225 码位（拉丁） |
 | `great-vibes.woff2` | Great Vibes | Sudeep Chatterjee（Fontsource 分发） | SIL OFL 1.1 | 42KB · 230 码位（拉丁，大首字专用） |
-| `xmas-kai.woff2` | 阿里妈妈东方大楷 Alimama DongFangDaKai | 阿里妈妈（阿里巴巴集团），经 `cn-fontsource-alimama-dong-fang-da-kai-regular` 分包 | **非 OFL**，官方声明永久免费商用，版权仍属阿里巴巴 | **2.43MB · 7017 码位 = 整份**（2026-12-11 末用户"把字体全量下载吧"，不再裁；裁子集的路线与数据见下，想退回随时能退回） |
+| `xmas-kai.woff2` 和 `xmas-kai-*.woff2` | 阿里妈妈东方大楷 Alimama DongFangDaKai | 阿里妈妈（阿里巴巴集团），经 `cn-fontsource-alimama-dong-fang-da-kai-regular` 分包 | **非 OFL**，官方声明永久免费商用，版权仍属阿里巴巴 | 整份 2.43 MiB，7017 码位，页面按需使用 7 个分包 |
 
 前三支是 OFL 1.1：允许随作品再分发，条件是不得单独售卖字体本身、修改后不得使用原字体名、
 并**保留许可声明**。完整条款见 <https://openfontlicense.org/>。
 
 第四支走的是另一条路：阿里妈妈东方大楷**不是开源字体**，是厂商声明"永久免费商用"的免费作品
-（v1.001 beta，7018 字）。我们只随页发一个子集（现 1812 码位），属于"作为作品的一部分分发"，
-不做单独售卖；CSS 里的家族名也按"修改后不得使用原字体名"的规矩改成了自定义的 `XMasKai`，
-不冒用阿里妈妈的名义。
-**发得越大越要留意这件事**：2026-12-11 末因为"输入框也要用这支字体"，子集从 343 扩到 1812 码位
-（87KB → 579KB）。它仍然只是原字体（5.1MB / 7018 字）的一个子集、仍然只随页分发，
-但如果哪天要改成"整支字体随页发"，那已经接近单独再分发字体本身，得先去复核厂商的授权说明。
+（v1.001 beta，7018 字）。仅作为网站的一部分分发，不单独售卖。CSS 家族名为
+`XMasKai`，保留原字体中的版权和名称记录。请保留本文件中的字体来源和许可说明。
 
-一条要说清的事实：子集化（fontTools，未加 `--keep-names`）会把 woff2 内部的
-name 记录一起裁掉，所以这四个文件里的 `family` / `license` 字段是空的——
-**本文件就是那份被保留下来的许可声明**，不要因为它不在字体里就删掉。
+## 当前字体加载
 
-子集化过程：只裁页面实际渲染到的字符（拉丁字母/数字/标点 + 文案里出现的汉字）。
-由此有个必须记住的副作用——**改文案里的中文字必须重跑子集**，
-否则新字不在这四支字体里，落到 `xmas-flower` 上会变成豆腐块 □，
-落到系统字体上则是"就那一个字字体不对"。工作仓库里的 `tools/subset.py` 负责前三支
-（本仓库不含 tools/，它在生成这些资产的那一侧）。
+前三支字体按页面固定文案选字，涉及新字的标题修改需检查对应字体的覆盖范围。
+`XMasKai` 用于上传表单、祝福输入框和照片墙。常用祝福、表单文案、数字及符号在
+`xmas-kai-common.woff2`（610 码位，约 134 KiB）中，其他字符分布于
+`xmas-kai-1.woff2` 至 `xmas-kai-6.woff2`。网页按 `unicode-range` 选用所需分包。
+七包共覆盖完整字体的 7017 个码位，含 GB2312 的 6763 个汉字。包内没有的繁体和罕见字沿用系统字体。
+分包加载失败时，浏览器可以改用完整的 `xmas-kai.woff2`。
+
+安装 `fonttools[woff]` 后，从仓库根目录运行 `python dev/build_kai.py` 可从整份字体重新生成切片和
+`site.css` 中的字型范围及缓存标识。更换字表后，请同步更新 `index.html` 中的样式表缓存号。
+
+## 原始字体来源及历史生成过程
+
+以下记录早期扩充分包的过程及当时的覆盖率和体积，现用版本见上文。
 
 `xmas-kai.woff2` 的裁法特殊一点，因为这个家族**不在 Google Fonts 上**（`css2` 直接回 400），
 `@fontpkg/*` 系列也没有它，能拿到的只有按 unicode-range 切好的 67 个 woff2 切片。

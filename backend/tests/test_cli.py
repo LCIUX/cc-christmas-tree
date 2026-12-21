@@ -85,7 +85,7 @@ def test_alembic_ini_只准写_ascii():
         assert cp.sections(), f"{rel} 读出来是空的"
 
 
-def test_命令行敲的_alembic_也能跑(tmp_path, pg_dsn):
+def test_命令行敲的_alembic_也能跑(pg_dsn):
     """直接运行 `python -m alembic -c backend\\alembic.ini …`，
     那就要 alembic.ini 的 `script_location = %(here)s/alembic`、env.py 自己补 sys.path
     这两件事都成立。用真 DSN 跑 `current`，顺带验异步 env 能连上库、能报出版本号。
@@ -95,19 +95,21 @@ def test_命令行敲的_alembic_也能跑(tmp_path, pg_dsn):
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[2]
-    env = {**os.environ, "DATABASE_URL": pg_dsn, "PYTHONPATH": str(root)}
+    env = {**os.environ, "DATABASE_URL": pg_dsn, "PYTHONPATH": str(root),
+           "PYTHONIOENCODING": "utf-8"}
     env.pop("ALEMBIC_NO_LOGGING", None)
 
     def run(*argv) -> str:
         p = subprocess.run([sys.executable, "-m", "alembic", "-c", "backend/alembic.ini", *argv],
-                           cwd=str(root), env=env, capture_output=True, text=True, timeout=120)
+                           cwd=str(root), env=env, capture_output=True, encoding="utf-8", timeout=120)
         assert p.returncode == 0, p.stdout + p.stderr
         return (p.stdout + p.stderr).strip()
 
-    assert "0001" in run("heads")
-    assert "0001" in run("current")        # 上面那条 migrate 测试已经把库推到 head
-    assert "0001" in run("history")
-
+    head = migrations.script(pg_dsn).get_current_head()
+    assert head in run("heads")
+    run("upgrade", "head")   # 单独运行时也能从空测试库开始。
+    assert head in run("current")
+    assert head in run("history")
 
 
 def test_cli_migrate_只靠_env_文件就能把库升到最新(pg_dsn, tmp_path, monkeypatch):
